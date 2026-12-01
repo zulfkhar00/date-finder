@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Lock, ShieldCheck } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -10,9 +10,10 @@ import { payloadFor, type Draft } from "@/lib/app/draft";
 import { adoptGuestAnswers, advanceStep, giveConsent, saveBasics, saveStep } from "@/lib/app/actions";
 import { CONSENT_STATEMENT, CONSENT_STEP, stepSchemas } from "@/lib/app/domain";
 import type { Photo } from "@/lib/app/data";
-import { captureAttribution, getFunnelSessionId, trackEvent } from "@/lib/attribution-client";
-import { GUEST_KEY, NETWORK_ERROR, PENDING_CODE_KEY, accountCopy, ageForCheckout, primaryLabel, basicsOf, mergeGuestBasics, parseGuestSaved, withTimeout } from "@/lib/app/onboarding-flow";
+import { adoptFunnelSessionId, captureAttribution, getFunnelSessionId, trackEvent } from "@/lib/attribution-client";
+import { GUEST_KEY, NETWORK_ERROR, PENDING_CODE_KEY, accountCopy, ageForCheckout, primaryLabel, basicsBlank, basicsOf, mergeGuestBasics, parseGuestSaved, withTimeout } from "@/lib/app/onboarding-flow";
 import { decidePop, leaveOnboardingTarget, stepFromState, stepState } from "@/lib/app/step-history";
+import { readHandoff, receiveHandoff, refreshHandoff } from "@/lib/app/link-handoff";
 import { AccountStep } from "./account-step";
 import { CountryNotice } from "@/components/country-notice";
 import { CountryBlocked } from "@/components/app/country-blocked";
@@ -64,6 +65,17 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
   const heading = useRef<HTMLHeadingElement>(null);
   const tracked = useRef(false);
 
+  // The emailed sign-in link opens in a tab with none of the guest's answers. A layout effect, so what the first tab
+  // left for this address is picked up before this tab counts anything or reads its own storage.
+  useLayoutEffect(() => {
+    try {
+      if (guest) { readHandoff(window.localStorage); return; } // only deletes an expired leftover
+      const sid = receiveHandoff(window.sessionStorage, window.localStorage, email, startStep === 0 && basicsBlank(basicsOf(initial)));
+      if (!sid) return;
+      adoptFunnelSessionId(sid);
+      trackEvent("reserve_step_3", { oncePerSession: true });
+    } catch { /* storage unavailable */ }
+  }, [guest, email, startStep, initial]);
   useEffect(() => {
     if (tracked.current) return;
     tracked.current = true;
@@ -142,6 +154,7 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
   useEffect(() => {
     if (!guest || !ready) return;
     try { window.sessionStorage.setItem(GUEST_KEY, JSON.stringify({ d, step })); } catch { /* storage unavailable */ }
+    try { refreshHandoff(window.localStorage, getFunnelSessionId(), d); } catch { /* storage unavailable */ }
     if (step === GUEST_ACCOUNT_STEP) trackEvent("reserve_step_2", { oncePerSession: true });
   }, [guest, ready, d, step]);
 
