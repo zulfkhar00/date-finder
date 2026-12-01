@@ -16,6 +16,9 @@ function Steps({ initialError, restart }: { initialError?: string; restart: () =
   if (sent.step !== "code" || !sent.email) {
     return (
       <form action={sendAction} className="app-form">
+        <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+          <label>Leave this field empty<input type="text" name="website" tabIndex={-1} autoComplete="off" defaultValue="" /></label>
+        </div>
         <label className="app-field">
           <span>Email</span>
           <input type="email" name="email" autoComplete="email" inputMode="email" required defaultValue={sent.email ?? ""} readOnly={sending} placeholder="you@example.com" />
