@@ -2,8 +2,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { DecoyField } from "../src/components/app/decoy-field";
 import { SEND_LIMIT } from "../src/lib/app/code-send-limit";
-import { HONEYPOT_FIELD, createCodeRequester, deliverSignInCode, type CodeMode, type LoginState } from "../src/lib/app/sign-in-code";
+import { HONEYPOT_FIELD } from "../src/lib/app/decoy-field-name";
+import { createCodeRequester, deliverSignInCode, type CodeMode, type LoginState } from "../src/lib/app/sign-in-code";
 
 type World = { accounts: string[]; reservations?: { email: string; status: string }[]; lookupError?: boolean; reservationError?: boolean };
 
@@ -118,17 +122,42 @@ async function main() {
   // A filled decoy field (bots fill every input): same screen, but no account and no email, in both forms.
   const bot = request({ accounts: [] });
   const trap = form("victim@x.test"); trap.set(HONEYPOT_FIELD, "https://spam.example");
-  for (const mode of ["signup", "existing"] as const) {
-    const out = await bot.ask(mode, START, trap);
-    assert.equal(out.step, "code");
-    assert.equal(out.error, undefined);
+  const logged: unknown[][] = [];
+  const consoles = { log: console.log, info: console.info, warn: console.warn, error: console.error };
+  for (const level of ["log", "info", "warn", "error"] as const) console[level] = (...args: unknown[]) => { logged.push(args); };
+  try {
+    for (const mode of ["signup", "existing"] as const) {
+      const out = await bot.ask(mode, START, trap);
+      assert.deepEqual(out, { step: "code", email: "victim@x.test", notice: "New code sent." });
+    }
+    await bot.flush();
+  } finally {
+    Object.assign(console, consoles);
   }
-  await bot.flush();
   assert.equal(bot.accounts.size, 0, "a bot creates no account");
   assert.deepEqual(bot.mail, [], "a bot mails nobody");
+  assert.deepEqual(bot.calls, [], "a bot reaches nothing in Supabase");
+  // One countable line per hit, and nothing in it but the mode: no address, IP or field value.
+  assert.deepEqual(logged, [["sign-in-code: decoy filled mode=signup"], ["sign-in-code: decoy filled mode=existing"]]);
   const human = form("real@x.test"); human.set(HONEYPOT_FIELD, "");
   assert.equal((await bot.ask("signup", START, human)).step, "code");
   assert.deepEqual(bot.mail, ["real@x.test"], "an empty decoy field is a normal request");
+  // A page cached from before the rename still posts "website". It is ignored, so autofill there drops nobody.
+  const cached = form("cached@x.test"); cached.set("website", "https://my-own-site.example");
+  assert.equal((await bot.ask("signup", START, cached)).step, "code");
+  assert.deepEqual(bot.mail, ["real@x.test", "cached@x.test"]);
+
+  // The markup: nothing autofill recognises, password managers told to skip it, out of sight and out of reach.
+  const markup = renderToStaticMarkup(createElement(DecoyField));
+  const input = markup.match(/<input[^>]*>/)?.[0] ?? "";
+  const label = markup.match(/<label>([^<]*)</)?.[1] ?? "";
+  assert.ok(input.includes(`name="${HONEYPOT_FIELD}"`) && label, markup);
+  assert.doesNotMatch(`${HONEYPOT_FIELD} ${label}`, /web|site|url|http|name|mail|phone|tel|mobile|addr|street|city|zip|post|country|company|organi|user|login|pass|card|code/i);
+  assert.doesNotMatch(markup, / id=| placeholder=| aria-label/);
+  for (const attr of ['type="text"', 'tabindex="-1"', 'autoComplete="off"', "data-1p-ignore", 'data-lpignore="true"', 'data-bwignore="true"', 'data-form-type="other"']) {
+    assert.ok(input.toLowerCase().includes(attr.toLowerCase()), attr);
+  }
+  assert.match(markup, /^<div aria-hidden="true" style="position:absolute;left:-10000px;/);
 
   // Trying /login first does not delay the signup that follows it.
   const signup = await r.ask("signup", START, form("stranger@x.test"));
@@ -168,6 +197,11 @@ async function main() {
   assert.match(read("../src/app/onboarding/actions.ts"), /requestSignInCode\("signup"/);
   assert.match(read("../src/app/onboarding/account-step.tsx"), /useActionState<LoginState, FormData>\(requestSignupCode,/);
   assert.doesNotMatch(read("../src/app/login/login-form.tsx"), /requestSignupCode/);
+  // Both email forms use the one shared decoy, and neither carries its own copy.
+  for (const file of ["../src/app/login/login-form.tsx", "../src/app/onboarding/account-step.tsx"]) {
+    assert.match(read(file), /<form action=\{sendAction\}[^>]*>\s*<DecoyField \/>/, file);
+    assert.doesNotMatch(read(file), /name="website"/, file);
+  }
   assert.match(read("../src/app/login/page.tsx"), /New here\? <a href="\/onboarding"/);
   console.log("sign-in code checks ok");
 }
