@@ -123,7 +123,7 @@ function TrafficBody({ data, range }: { data: TrafficPageData; range: RangeKey }
       <div className={styles.grid2}>
         <section className={styles.card}>
           <div className={styles.cardHead}><h2>Where visitors drop off</h2></div>
-          <DropoffFunnel totals={t} />
+          <DropoffFunnel totals={t} screens={c.screens} />
           <p className={styles.sub}>Checkouts and paid come from reservations (same as Overview), so they can include people whose visit predates tracking.</p>
         </section>
         <DimTable title="Channels" dimension="Source" rows={c.channels} full note="Every step of the funnel per source." />

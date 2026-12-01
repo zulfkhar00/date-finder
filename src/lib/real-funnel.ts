@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { counts as qualityCounts, sessionQualities, summariseFiltered, type FilteredSessions, type QualityEvent } from "@/lib/bot-quality";
 import { CHECKOUT_DIAGNOSTIC_EVENTS, checkoutIdFromKey } from "@/lib/checkout-events";
 import { PROBE_SESSION_PREFIX, reservationExclusion } from "@/lib/internal-traffic";
+import { perStep, stepOf, STEP_KEYS, type StepKey } from "@/lib/onboarding-funnel";
 
 // The one place funnel numbers are computed. It reads raw rows with the server key and drops
 // internal and test traffic, so the Telegram digest and /admin agree and never count the founders.
@@ -39,6 +40,8 @@ export type RealFunnel = {
   visitors: number;
   getStarted: number;
   reserveStarts: number;
+  /** Sessions that reached each screen between opened and checkout (src/lib/onboarding-funnel.ts). */
+  steps: Record<StepKey, number>;
   onboardingComplete: number;
   checkouts: number;
   paid: number;
@@ -186,14 +189,14 @@ export function computeRealFunnel(allEvents: EventRow[], allReservations: Reserv
   excluded.internalSessions = [...internalSessions].filter((id) => windowSessions.has(id)).length;
 
   const qualities = sessionQualities(allEvents.filter((e) => !(e.session_id && internalSessions.has(e.session_id))), now.getTime());
-  const sessions = new Map<string, { variant: string; campaign: string; pageView: boolean; getStarted: boolean; started: boolean; done: boolean }>();
+  const sessions = new Map<string, { variant: string; campaign: string; pageView: boolean; getStarted: boolean; started: boolean; done: boolean; steps: Set<StepKey> }>();
   const daily = new Map<string, { pageViews: number; visitors: Set<string> }>();
   for (const e of events) {
     if (!e.session_id || internalSessions.has(e.session_id)) continue;
     if (!qualityCounts(qualities.get(e.session_id)?.quality, { includeSuspect })) continue;
     if (e.event === "checkout_created" || e.event === "paid" || CHECKOUT_DIAGNOSTIC_EVENTS.has(e.event)) continue; // server events: reservations are the source of truth; diagnostics only feed the Checkout panel
     let s = sessions.get(e.session_id);
-    if (!s) { s = { variant: e.variant ?? "premium", campaign: e.utm_campaign ?? "(none)", pageView: false, getStarted: false, started: false, done: false }; sessions.set(e.session_id, s); }
+    if (!s) { s = { variant: e.variant ?? "premium", campaign: e.utm_campaign ?? "(none)", pageView: false, getStarted: false, started: false, done: false, steps: new Set() }; sessions.set(e.session_id, s); }
     if (e.event === "page_view") {
       s.pageView = true;
       const d = daily.get(utcDay(e.created_at)) ?? { pageViews: 0, visitors: new Set<string>() };
@@ -202,6 +205,8 @@ export function computeRealFunnel(allEvents: EventRow[], allReservations: Reserv
     if (e.event === "get_started") s.getStarted = true;
     if (e.event === "reserve_start") s.started = true;
     if (e.event === "onboarding_complete") s.done = true;
+    const step = stepOf(e.event);
+    if (step) s.steps.add(step);
   }
 
   const inRangeMs = (ms: number) => (!since || ms >= Date.parse(since)) && (!untilIso || ms < Date.parse(untilIso));
@@ -213,12 +218,14 @@ export function computeRealFunnel(allEvents: EventRow[], allReservations: Reserv
     return r;
   };
   let visitors = 0, getStarted = 0, reserveStarts = 0, onboardingComplete = 0;
+  const steps = perStep(() => 0);
   for (const s of sessions.values()) {
     const r = rowFor(s.variant, s.campaign);
     if (s.pageView) { visitors += 1; r.visitors += 1; }
     if (s.getStarted) getStarted += 1;
     if (s.started) { reserveStarts += 1; r.reserve_starts += 1; }
     if (s.done) onboardingComplete += 1;
+    for (const key of STEP_KEYS) if (s.steps.has(key)) steps[key] += 1;
   }
 
   const inWindow = (iso: string | null) => !!iso && (!since || iso >= since) && (!untilIso || iso < untilIso);
@@ -242,7 +249,7 @@ export function computeRealFunnel(allEvents: EventRow[], allReservations: Reserv
   }
 
   return {
-    sinceDays, visitors, getStarted, reserveStarts, onboardingComplete, checkouts, paid,
+    sinceDays, visitors, getStarted, reserveStarts, steps, onboardingComplete, checkouts, paid,
     rows: [...rows.values()].filter((r) => r.visitors + r.reserve_starts + r.checkouts + r.paid > 0),
     daily: series, excluded,
     qualityFiltered: summariseFiltered(qualities, { includeSuspect }, inRangeMs),

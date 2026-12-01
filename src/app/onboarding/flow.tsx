@@ -117,6 +117,9 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
       if (guest) {
         if (saved) { setD(saved.d); setStep(Math.min(Math.max(saved.step, 0), GUEST_ACCOUNT_STEP)); }
       } else if (saved) {
+        // This tab reached the email screen as a guest and is now signed in, so the code step is done, whichever
+        // screen the account resumes on and whether or not the answers below can be saved.
+        if (saved.step >= GUEST_ACCOUNT_STEP) trackEvent("reserve_step_3", { oncePerSession: true });
         // Signed in with the first answers still in this tab: put them back on screen instead of asking again.
         setD((x) => mergeGuestBasics(x, saved));
         // Setting the session cookie makes Next re-render this page as a member before the code step's
@@ -128,7 +131,6 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
             for (let attempt = 0; attempt < 2 && !ok; attempt++) ok = await withTimeout(adoptGuestAnswers(basicsOf(saved.d), browserTimezone())).then((r) => r.ok, () => false);
             if (!ok) return; // stays on the basics screen with the answers filled in; Continue saves them
             try { window.sessionStorage.removeItem(GUEST_KEY); } catch { /* storage unavailable */ }
-            trackEvent("reserve_step_3", { oncePerSession: true });
             if (stepNow.current === 0) setStep(1);
           })();
         }

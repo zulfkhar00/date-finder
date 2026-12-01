@@ -1,26 +1,30 @@
+import { ANSWER_STEPS, PAY_SCREEN_STEP, type StepKey } from "@/lib/onboarding-funnel";
 import type { Totals } from "@/lib/traffic-report";
 import { formatInt, percent } from "../_lib/format";
 import styles from "../admin.module.css";
 
-const STEPS: { key: keyof Totals; label: string }[] = [
+type FunnelKey = keyof Totals | StepKey;
+
+const STEPS: { key: FunnelKey; label: string }[] = [
   { key: "visitors", label: "Visited" },
   { key: "getStarted", label: "Clicked Get started" },
   { key: "opened", label: "Opened onboarding" },
-  { key: "step2", label: "Reached step 2" },
-  { key: "step3", label: "Reached step 3" },
+  ...ANSWER_STEPS,
   { key: "done", label: "Finished answers" },
+  PAY_SCREEN_STEP,
   { key: "checkouts", label: "Opened checkout" },
   { key: "paid", label: "Paid" }
 ];
 
 /** Step-by-step drop-off. Bar = share of visitors; the line under it = how many survived from the step before. */
-export function DropoffFunnel({ totals }: { totals: Totals }) {
-  const base = totals.visitors;
+export function DropoffFunnel({ totals, screens }: { totals: Totals; screens: Record<StepKey, number> }) {
+  const counts: Record<FunnelKey, number> = { ...totals, ...screens };
+  const base = counts.visitors;
   return (
     <ol className={styles.funnelList}>
       {STEPS.map(({ key, label }, i) => {
-        const value = totals[key];
-        const prev = i === 0 ? null : totals[STEPS[i - 1].key];
+        const value = counts[key];
+        const prev = i === 0 ? null : counts[STEPS[i - 1].key];
         const width = base > 0 ? Math.min(100, (value / base) * 100) : 0;
         return (
           <li key={key} className={styles.funnelStep}>

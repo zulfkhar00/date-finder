@@ -9,6 +9,7 @@ import { counts as qualityCounts, sessionQualities, type SessionQuality } from "
 import { CHECKOUT_DIAGNOSTIC_EVENTS } from "@/lib/checkout-events";
 import { internalSessionIds, splitReservations, type ReservationRow } from "@/lib/real-funnel";
 import { isHeroLabel } from "@/lib/hero-experiment";
+import { perStep, stepOf, type StepKey } from "@/lib/onboarding-funnel";
 import { DIRECT_CHANNEL, NOT_CAPTURED_CHANNEL, resolveChannel, normalizeChannel } from "@/lib/traffic";
 
 export const MIN = 60_000;
@@ -59,6 +60,8 @@ export type Session = {
   step2: boolean;
   step3: boolean;
   done: boolean;
+  /** Onboarding screens this visit reached (src/lib/onboarding-funnel.ts). */
+  screens: Set<StepKey>;
 };
 
 export type TrafficModel = {
@@ -102,7 +105,7 @@ export function buildTrafficModel(events: TrafficEvent[], allReservations: Reser
     }
     let s = sessions.get(e.session_id);
     if (!s) {
-      s = { id: e.session_id, firstAt: at, lastAt: at, captured: false, channel: NOT_CAPTURED_CHANNEL, refHost: null, landing: null, device: null, country: null, ref: null, heroVariant: null, pageView: false, getStarted: false, opened: false, step2: false, step3: false, done: false };
+      s = { id: e.session_id, firstAt: at, lastAt: at, captured: false, channel: NOT_CAPTURED_CHANNEL, refHost: null, landing: null, device: null, country: null, ref: null, heroVariant: null, pageView: false, getStarted: false, opened: false, step2: false, step3: false, done: false, screens: new Set() };
       sessions.set(e.session_id, s);
       raw.set(e.session_id, { utm: null, ref: null, app: null });
     }
@@ -123,6 +126,8 @@ export function buildTrafficModel(events: TrafficEvent[], allReservations: Reser
     else if (e.event === "reserve_step_2") s.step2 = true;
     else if (e.event === "reserve_step_3") s.step3 = true;
     else if (e.event === "onboarding_complete") s.done = true;
+    const screen = stepOf(e.event);
+    if (screen) s.screens.add(screen);
   }
   for (const s of sessions.values()) {
     // Crawlers that run JS (Lighthouse, site audits) are not visitors; suspect sessions are left out unless asked for.
@@ -146,6 +151,8 @@ export type PeriodStats = {
   fromMs: number;
   toMs: number;
   totals: Totals;
+  /** Visits that reached each onboarding screen, for the drop-off funnel. Same sessions as `totals`. */
+  screens: Record<StepKey, number>;
   channels: DimRow[];
   landing: DimRow[];
   devices: DimRow[];
@@ -179,6 +186,7 @@ const DIM_LABEL = (s: Session, dim: Dim): string => {
 export function periodStats(model: TrafficModel, fromMs: number, toMs: number, topChannels = 5): PeriodStats {
   const inRange = (ms: number) => ms >= fromMs && ms < toMs;
   const totals: Totals = { ...EMPTY_TOTALS };
+  const screens = perStep(() => 0);
   const tables: Record<Dim, Map<string, DimRow>> = { channel: new Map(), landing: new Map(), device: new Map(), country: new Map() };
   const row = (dim: Dim, key: string) => {
     let r = tables[dim].get(key);
@@ -206,6 +214,7 @@ export function periodStats(model: TrafficModel, fromMs: number, toMs: number, t
     if (s.step2) bump(s, "step2");
     if (s.step3) bump(s, "step3");
     if (s.done) bump(s, "done");
+    for (const key of s.screens) screens[key] += 1;
   }
 
   const paidDurations: number[] = [];
@@ -245,7 +254,7 @@ export function periodStats(model: TrafficModel, fromMs: number, toMs: number, t
   }
 
   return {
-    fromMs, toMs, totals,
+    fromMs, toMs, totals, screens,
     channels: finish("channel"), landing: finish("landing"), devices: finish("device"), countries: finish("country"),
     referrerHosts: [...hosts].map(([key, visitors]) => ({ key, visitors })).sort((a, b) => b.visitors - a.visitors || a.key.localeCompare(b.key)),
     firstTouch: [...firstTouch.values()].sort((a, b) => b.paid - a.paid || b.checkouts - a.checkouts || a.key.localeCompare(b.key)),

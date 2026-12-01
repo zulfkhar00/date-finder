@@ -48,7 +48,7 @@ export const EVENT_LABELS: Record<string, string> = {
   ob_type: "Reached your type",
   ob_photos: "Reached photos",
   ob_consent: "Reached the last step (consent)",
-  ob_pay: "Reached the early-access step",
+  ob_pay: "Reached the pay screen",
   onboarding_complete: "Finished onboarding answers",
   checkout_created: "Started Stripe Checkout",
   checkout_canceled: "Came back from Checkout without paying",
