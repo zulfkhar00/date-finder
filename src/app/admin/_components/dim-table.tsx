@@ -25,8 +25,8 @@ export function DimTable({ title, dimension, rows, full = false, note, limit = 1
                 <th className={styles.num}>Visitors</th>
                 <th className={styles.num}>Started</th>
                 {full ? <th className={`${styles.num} ${styles.hideSm}`}>Opened</th> : null}
-                {full ? <th className={`${styles.num} ${styles.hideSm}`}>Step 2</th> : null}
-                {full ? <th className={`${styles.num} ${styles.hideSm}`}>Step 3</th> : null}
+                {full ? <th className={`${styles.num} ${styles.hideSm}`}>Email screen</th> : null}
+                {full ? <th className={`${styles.num} ${styles.hideSm}`}>Signed in</th> : null}
                 {full ? <th className={`${styles.num} ${styles.hideSm}`}>Done</th> : null}
                 {full ? <th className={`${styles.num} ${styles.hideSm}`}>Checkout</th> : null}
                 <th className={styles.num}>Paid</th>

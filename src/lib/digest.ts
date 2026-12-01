@@ -1,3 +1,4 @@
+import { ANSWER_STEPS, PAY_SCREEN_STEP } from "@/lib/onboarding-funnel";
 import type { RealFunnel } from "@/lib/real-funnel";
 import type { SignupStats } from "@/lib/signups";
 
@@ -32,7 +33,9 @@ export function buildDigestText(input: { now: Date; day: RealFunnel | null; mont
     line("Get started clicks", (f) => f.getStarted),
     signupsLine(signups, now),
     line("Onboarding opened", (f) => f.reserveStarts),
+    ...ANSWER_STEPS.map((step) => line(`· ${step.label}`, (f) => f.steps[step.key])),
     line("Onboarding done", (f) => f.onboardingComplete),
+    line(`· ${PAY_SCREEN_STEP.label}`, (f) => f.steps[PAY_SCREEN_STEP.key]),
     line("Checkout opened", (f) => f.checkouts),
     line("Paid $1", (f) => f.paid),
     `Paid by ref: ${refs ?? "n/a"}`,
