@@ -10,6 +10,9 @@ export type CodeMode = "existing" | "signup";
 export type LoginState = { step: "email" | "code" | "done"; email?: string; error?: string; notice?: string };
 export type Delivery = "sent" | "no_account" | "failed";
 
+/** Name of the hidden decoy field in both email forms. People never see it; form-filling bots fill every input. */
+export const HONEYPOT_FIELD = "website";
+
 export const emailSchema = z.email().max(254).transform((v) => v.trim().toLowerCase());
 const SEND_FAILED = "Couldn't send the email right now. Wait a minute and try again.";
 
@@ -86,6 +89,9 @@ export function createCodeRequester(env: RequestEnv) {
     const parsed = emailSchema.safeParse(formData.get("email"));
     if (!parsed.success) return { step: "email", error: "Enter a valid email address." };
     const email = parsed.data;
+    // A filled decoy field means a bot. It gets the same "code sent" screen, but no account is created and nothing is mailed.
+    const decoy = formData.get(HONEYPOT_FIELD);
+    if (typeof decoy === "string" && decoy.trim() !== "") return { step: "code", email, notice: "New code sent." };
     if (!env.ready()) return { step: "email", email, error: SEND_FAILED };
 
     const now = env.now?.() ?? Date.now();

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { SEND_LIMIT } from "../src/lib/app/code-send-limit";
-import { createCodeRequester, deliverSignInCode, type CodeMode, type LoginState } from "../src/lib/app/sign-in-code";
+import { HONEYPOT_FIELD, createCodeRequester, deliverSignInCode, type CodeMode, type LoginState } from "../src/lib/app/sign-in-code";
 
 type World = { accounts: string[]; reservations?: { email: string; status: string }[]; lookupError?: boolean; reservationError?: boolean };
 
@@ -114,6 +114,21 @@ async function main() {
   await r.flush();
   assert.deepEqual(r.mail, ["member@x.test"]);
   assert.equal(r.accounts.size, 1);
+
+  // A filled decoy field (bots fill every input): same screen, but no account and no email, in both forms.
+  const bot = request({ accounts: [] });
+  const trap = form("victim@x.test"); trap.set(HONEYPOT_FIELD, "https://spam.example");
+  for (const mode of ["signup", "existing"] as const) {
+    const out = await bot.ask(mode, START, trap);
+    assert.equal(out.step, "code");
+    assert.equal(out.error, undefined);
+  }
+  await bot.flush();
+  assert.equal(bot.accounts.size, 0, "a bot creates no account");
+  assert.deepEqual(bot.mail, [], "a bot mails nobody");
+  const human = form("real@x.test"); human.set(HONEYPOT_FIELD, "");
+  assert.equal((await bot.ask("signup", START, human)).step, "code");
+  assert.deepEqual(bot.mail, ["real@x.test"], "an empty decoy field is a normal request");
 
   // Trying /login first does not delay the signup that follows it.
   const signup = await r.ask("signup", START, form("stranger@x.test"));
