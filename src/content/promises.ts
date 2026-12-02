@@ -49,6 +49,8 @@ export const promises: Record<string, string> = {
   "/how-to-get-more-matches-on-hinge": "Specific prompts and a clear first photo help most.",
   "/ai-dating-app-openers": "Specific openers beat generic ones. Copy these.",
   "/is-using-ai-on-dating-apps-allowed": "Apps restrict automation. Know the account risk first.",
+  "/vs/known": "Known is its own app. NoSwipe works your own apps.",
+  "/vs/sitch": "Sitch is a matchmaker. NoSwipe works your own apps.",
   "/noswipe-vs-rizz-yourmove-keys-ai": "Others suggest lines. NoSwipe acts on your accounts.",
   "/dating-app-concierge": "A dating app concierge swipes, chats and books dates for you.",
   "/is-there-an-ai-that-does-dating-apps-for-you": "Yes. NoSwipe is a dating app concierge: it swipes, chats, books.",

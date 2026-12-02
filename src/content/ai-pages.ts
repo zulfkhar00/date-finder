@@ -6,6 +6,7 @@ import { conciergePages } from "@/content/ai-pages-concierge";
 import { longtailPages } from "@/content/ai-pages-longtail";
 import { intentPages } from "@/content/ai-pages-intent";
 import { servicePages } from "@/content/ai-pages-service";
+import { vsPages } from "@/content/ai-pages-vs";
 
 export type AiPage = {
   path: string;
@@ -355,7 +356,7 @@ const withComparison = new Set(["/ai-dating-assistant", "/ai-that-swipes-for-you
 
 // Inbound links so every intent page is reachable from a relevant existing page.
 const inboundLinks: Record<string, { href: string; label: string }[]> = {
-  "/ai-dating-assistant": [{ href: "/ai-dating-assistant-for-busy-professionals", label: "AI dating assistant for busy professionals" }, { href: "/ai-dating-assistant-privacy", label: "AI dating assistant privacy" }],
+  "/ai-dating-assistant": [{ href: "/vs/known", label: "NoSwipe vs Known" }, { href: "/vs/sitch", label: "NoSwipe vs Sitch" }, { href: "/ai-dating-assistant-for-busy-professionals", label: "AI dating assistant for busy professionals" }, { href: "/ai-dating-assistant-privacy", label: "AI dating assistant privacy" }],
   "/how-to-get-more-matches-on-bumble": [{ href: "/bumble-opening-lines", label: "Bumble opening lines that get replies" }],
   "/hire-someone-to-do-my-dating-apps": [{ href: "/done-for-you-dating-profile", label: "Done-for-you dating profile" }, { href: "/someone-to-run-my-dating-apps", label: "Someone to run my dating apps" }, { href: "/hire-a-dating-assistant", label: "Hire a dating assistant" }],
   "/done-for-you-dating-profile": [{ href: "/dating-profile-manager", label: "Dating profile manager" }, { href: "/dating-app-ghostwriter", label: "Dating app ghostwriter vs done for you" }],
@@ -370,7 +371,7 @@ const inboundLinks: Record<string, { href: string; label: string }[]> = {
   "/dating-app-concierge": [{ href: "/getting-back-on-dating-apps", label: "Getting back on dating apps" }, { href: "/dating-concierge-online", label: "Online dating concierge" }]
 };
 
-export const aiPages: AiPage[] = [...corePages, ...geoAiPages, ...conciergePages, ...longtailPages, ...intentPages, ...servicePages].map((page) => {
+export const aiPages: AiPage[] = [...corePages, ...geoAiPages, ...conciergePages, ...longtailPages, ...intentPages, ...servicePages, ...vsPages].map((page) => {
   const linked = inboundLinks[page.path] ? { ...page, related: [...page.related, ...inboundLinks[page.path]] } : page;
   return withComparison.has(linked.path) ? { ...linked, steps: linked.steps ?? howNoSwipeWorksSteps, comparison: linked.comparison ?? standardComparison } : linked;
 });
