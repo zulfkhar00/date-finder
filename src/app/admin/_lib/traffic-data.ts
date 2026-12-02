@@ -53,7 +53,9 @@ export async function loadTrafficRows(sinceMs: number | null): Promise<TrafficRo
   let inAppColumn = true;
   let qualityColumn = true;
   // Newest shape first; each missing-column error falls to the next (account link, then quality, then in-app source, then traffic columns).
-  let result = await pageEvents(supabase, `${BASE_COLUMNS}, ${TRAFFIC_COLS}, in_app_source, quality, ${ACCOUNT_COLS}`, sinceIso);
+  // detail (supabase/2026-11-20-checkout-forensics.sql) carries the reason of a refused code; without it that line shows "unknown".
+  let result = await pageEvents(supabase, `${BASE_COLUMNS}, ${TRAFFIC_COLS}, in_app_source, quality, ${ACCOUNT_COLS}, detail`, sinceIso);
+  if (undefinedColumn(result.error)) result = await pageEvents(supabase, `${BASE_COLUMNS}, ${TRAFFIC_COLS}, in_app_source, quality, ${ACCOUNT_COLS}`, sinceIso);
   if (undefinedColumn(result.error)) result = await pageEvents(supabase, `${BASE_COLUMNS}, ${TRAFFIC_COLS}, in_app_source, quality`, sinceIso);
   if (undefinedColumn(result.error)) {
     qualityColumn = false;

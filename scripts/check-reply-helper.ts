@@ -333,7 +333,7 @@ async function main() {
   const newest = list(readFileSync(new URL(definers[definers.length - 1], sqlDir), "utf8"));
   for (const e of [...CLIENT_EVENTS, ...SERVER_EVENTS]) assert.ok(newest.has(e), `every event name in code is allowed by the newest constraint (${definers[definers.length - 1]}): ${e}`);
   for (const e of mine) assert.ok(newest.has(e), `the newest constraint keeps ${e}`);
-  assert.equal(definers[definers.length - 1], "2026-11-22-funnel-account-link.sql");
+  assert.equal(definers[definers.length - 1], "2026-12-02-onboarding-step-events.sql");
   assert.ok(definers.includes("2026-11-20-paid-country-gate.sql"));
 
   // migration shape: idempotent, RLS on, browser roles revoked, own-read policy only

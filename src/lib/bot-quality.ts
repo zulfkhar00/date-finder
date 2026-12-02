@@ -26,9 +26,9 @@ export const worstQuality = (a: Quality, b: Quality): Quality => (RANK[a] >= RAN
 
 // Headless / automation frameworks, uptime and SEO tools, link-preview and security scanners, HTTP libraries.
 // `(?<!cu)bot` keeps the Cubot phone brand human. Real mobile Safari / Chrome / in-app browser UAs match none of this.
-const AUTOMATION_UA = /headless|lighthouse|\bptst\b|puppeteer|playwright|phantomjs|selenium|webdriver|gtmetrix|pagespeed|chrome-lighthouse|prerender|inspectiontool/i;
-const CRAWLER_UA = /(?<!cu)bot\b|bot\/|crawl|spider|slurp|facebookexternalhit|facebot|ahrefs|semrush|mj12|dataprovider|pingdom|uptime|monitor|preview|\bscan(ner|ning)?\b|httrack|scrapy/i;
-const HTTP_CLIENT_UA = /python|curl\/|wget\/|libwww|httpclient|java\/|go-http|node-fetch|undici|axios|okhttp\/|\bgot\b\/|aiohttp|reqwest/i;
+const AUTOMATION_UA = /headless|lighthouse|\bptst\b|puppeteer|playwright|phantomjs|selenium|webdriver|gtmetrix|pagespeed|chrome-lighthouse|prerender|inspectiontool|cypress|nightwatch|zombie\.js|browserless/i;
+const CRAWLER_UA = /(?<!cu)bot\b|bot\/|crawl|spider|slurp|facebookexternalhit|facebot|ahrefs|semrush|mj12|dataprovider|pingdom|uptime|monitor|preview|\bscan(ner|ning)?\b|httrack|scrapy|gptbot|chatgpt-user|oai-searchbot|claudebot|claude-user|claude-searchbot|anthropic-ai|perplexity|youbot|cohere-ai|ccbot|bytespider|amazonbot|applebot|petalbot|diffbot|imagesift|omgili|timpibot|meta-external|ia_archiver|archive\.org_bot|dotbot|rogerbot|screaming frog|sitebulb|seokicks|blexbot|serpstat|zoominfobot|barkrowler|netcraft|statuscake|site24x7|betterstack|better uptime|checkly|datadog|newrelic|gtmetrix|siteimprove|feedfetcher|feedly|embedly|skypeuripreview|telegrambot|twitterbot|linkedinbot|redditbot|quora link preview|vkshare|w3c_validator|validator\.nu/i;
+const HTTP_CLIENT_UA = /python|curl\/|wget\/|libwww|httpclient|java\/|go-http|node-fetch|undici|axios|okhttp\/|\bgot\b\/|aiohttp|reqwest|\bhttpx\b|postmanruntime|insomnia\/|guzzle|libcurl|apache-httpclient|jersey\/|scrapy|mechanize|\bphp\/|ruby\b|perl\b|colly|\bhttp_request2|lwp::/i;
 
 /** Why a User-Agent is a bot, or null when it looks like a browser. */
 export function botUserAgentReason(userAgent: string | null | undefined): "automation" | "crawler" | "http_client" | null {
@@ -107,6 +107,96 @@ export function classifyRequest(headers: { get(name: string): string | null }): 
   return { quality: "human", reasons };
 }
 
+// ---------- Signals: a bot needs two that agree ----------
+
+/**
+ * One cheap observation about a visit. A single signal never flags anyone; a session is a bot only when
+ * signals from two different families agree and at least one of them is strong. Families, so two readings of
+ * the same fact do not count twice:
+ *   automation  webdriver, headless_hint           (the browser says it is driven by a script)  STRONG
+ *   locale      no_languages                       (no language at all: the browser, or the request header)  STRONG
+ *   behaviour   passive_onboarding                 (opened onboarding, never clicked or typed anything)  STRONG
+ *   presence    never_visible, no_interaction      (the page was never shown / touched)  weak
+ *   origin      desktop_direct, datacenter         (no source on a desktop, hosting network)  weak
+ *   timing      instant_open                       (onboarding opened seconds after the first page)  weak
+ * Weak signals alone never flag: a fast real desktop user is direct + instant + untouched and stays human, and
+ * mobile Safari without pointer events only ever trips "no_interaction".
+ */
+export const CLIENT_SIGNALS = ["webdriver", "headless_hint", "no_languages", "never_visible", "no_interaction"] as const;
+export const DERIVED_SIGNALS = ["passive_onboarding", "desktop_direct", "instant_open", "datacenter"] as const;
+export type Signal = (typeof CLIENT_SIGNALS)[number] | (typeof DERIVED_SIGNALS)[number];
+
+const SIGNAL_FAMILY: Record<Signal, { family: string; strong: boolean }> = {
+  webdriver: { family: "automation", strong: true },
+  headless_hint: { family: "automation", strong: true },
+  no_languages: { family: "locale", strong: true },
+  passive_onboarding: { family: "behaviour", strong: true },
+  never_visible: { family: "presence", strong: false },
+  no_interaction: { family: "presence", strong: false },
+  desktop_direct: { family: "origin", strong: false },
+  datacenter: { family: "origin", strong: false },
+  instant_open: { family: "timing", strong: false }
+};
+
+export const isSignal = (value: unknown): value is Signal => typeof value === "string" && Object.hasOwn(SIGNAL_FAMILY, value);
+
+/** What the browser may report about itself: the known client signals only, once each, at most five. Anything else is dropped. */
+export function cleanClientSignals(raw: unknown): Signal[] {
+  if (!Array.isArray(raw)) return [];
+  const out = new Set<Signal>();
+  for (const v of raw.slice(0, 16)) if (typeof v === "string" && (CLIENT_SIGNALS as readonly string[]).includes(v)) out.add(v as Signal);
+  return [...out];
+}
+
+/** The verdict on a set of signals. `flagged` only when two families agree and one of them is strong. */
+export function judgeSignals(signals: Iterable<string>): { flagged: boolean; signals: Signal[] } {
+  const known = [...new Set([...signals].filter(isSignal))];
+  const families = new Set(known.map((s) => SIGNAL_FAMILY[s].family));
+  const strong = known.some((s) => SIGNAL_FAMILY[s].strong);
+  return { flagged: families.size >= 2 && strong, signals: known };
+}
+
+export type ClientProbe = {
+  webdriver?: boolean | null;
+  /** navigator.languages; undefined when the browser has no such property (an old one), which is not a signal. */
+  languages?: readonly string[] | null;
+  userAgent?: string | null;
+  /** The page was visible at some point before the event. */
+  everVisible?: boolean | null;
+  /** A pointer, touch, scroll or key event happened before the event. */
+  interacted?: boolean | null;
+};
+
+const HEADLESS_HINT = /headless|phantomjs|puppeteer|playwright/i;
+
+/** Signals from what the browser reports. Pure; the browser side only gathers the probe. */
+export function clientSignals(probe: ClientProbe): Signal[] {
+  const out: Signal[] = [];
+  if (probe.webdriver === true) out.push("webdriver");
+  if (probe.userAgent && HEADLESS_HINT.test(probe.userAgent)) out.push("headless_hint");
+  if (Array.isArray(probe.languages) && probe.languages.length === 0) out.push("no_languages");
+  if (probe.everVisible === false) out.push("never_visible");
+  if (probe.interacted === false) out.push("no_interaction");
+  return out;
+}
+
+/** Request reasons (classifyRequest) that are signals too. A missing Accept-Language and an empty navigator.languages are one fact: same signal. */
+export function requestSignals(reasons: readonly string[]): Signal[] {
+  const out: Signal[] = [];
+  if (reasons.includes("no_accept_language")) out.push("no_languages");
+  if (reasons.includes("datacenter_asn")) out.push("datacenter");
+  return out;
+}
+
+/**
+ * The stored label after the browser's signals are added to the request's: unchanged unless two signal families
+ * agree, in which case a bot. Never lowers a label.
+ */
+export function escalateWithClientSignals(current: Quality, requestReasons: readonly string[], client: readonly Signal[]): Quality {
+  if (current === "bot" || client.length === 0) return current;
+  return judgeSignals([...requestSignals(requestReasons), ...client]).flagged ? "bot" : current;
+}
+
 // ---------- Session ----------
 
 /** A single page_view with nothing else and less than this between first and last event is "unengaged". */
@@ -121,6 +211,8 @@ export const UNENGAGED_GRACE_MS = 30 * 60_000;
  */
 export const BURST_PAGE_VIEWS = 6;
 export const BURST_WINDOW_MS = 90_000;
+/** Onboarding opened this soon after the first page of the visit counts as the "instant open" timing signal (weak, never alone). */
+export const INSTANT_OPEN_MS = 25_000;
 /** Events a page load fires by itself (reserve_start on /onboarding, the country notice). Anything else is a person acting. */
 const PASSIVE_EVENTS = new Set(["page_view", "reserve_start", "checkout_blocked_country"]);
 
@@ -148,18 +240,20 @@ const REACHED_PAID = new Set(["paid"]);
  * suspect (money is never hidden by a doubt); only a certain bot is dropped. An unpaid checkout from a suspect session is filtered.
  */
 export function sessionQualities(events: readonly QualityEvent[], nowMs: number): Map<string, SessionQuality> {
-  type Acc = { first: number; last: number; n: number; pageViews: number; active: boolean; checkout: boolean; captured: boolean; sourced: boolean; stored: Quality; deviceBot: boolean; storedBot: boolean };
+  type Acc = { first: number; last: number; n: number; pageViews: number; active: boolean; checkout: boolean; captured: boolean; sourced: boolean; stored: Quality; deviceBot: boolean; storedBot: boolean; firstView: number | null; started: number | null; desktop: boolean };
   const acc = new Map<string, Acc>();
   for (const e of events) {
     if (!e.session_id) continue;
     const at = Date.parse(e.created_at);
     if (Number.isNaN(at)) continue;
     let a = acc.get(e.session_id);
-    if (!a) { a = { first: at, last: at, n: 0, pageViews: 0, active: false, checkout: false, captured: false, sourced: false, stored: "human", deviceBot: false, storedBot: false }; acc.set(e.session_id, a); }
+    if (!a) { a = { first: at, last: at, n: 0, pageViews: 0, active: false, checkout: false, captured: false, sourced: false, stored: "human", deviceBot: false, storedBot: false, firstView: null, started: null, desktop: false }; acc.set(e.session_id, a); }
     a.first = Math.min(a.first, at);
     a.last = Math.max(a.last, at);
     a.n += 1;
-    if (e.event === "page_view") a.pageViews += 1;
+    if (e.event === "page_view") { a.pageViews += 1; a.firstView = a.firstView === null ? at : Math.min(a.firstView, at); }
+    if (e.event === "reserve_start") a.started = a.started === null ? at : Math.min(a.started, at);
+    if (e.device === "desktop") a.desktop = true;
     if (!PASSIVE_EVENTS.has(e.event)) a.active = true;
     if (REACHED_PAID.has(e.event)) a.checkout = true;
     if (e.device || e.in_app_source || e.utm_source || e.referrer_host || e.landing_path || e.country) a.captured = true;
@@ -183,6 +277,17 @@ export function sessionQualities(events: readonly QualityEvent[], nowMs: number)
     if (quality !== "bot" && a.captured && !a.sourced && a.pageViews === 1 && a.n === 1 && a.last - a.first < UNENGAGED_DWELL_MS && nowMs - a.last > UNENGAGED_GRACE_MS) {
       quality = worstQuality(quality, "suspect");
       reasons.push("unengaged_direct");
+    }
+    // Onboarding opened with no human action in the whole visit (no Get started click, no form step), judged only
+    // once the visit is old enough that nothing more is coming. Needs a second signal family (see judgeSignals).
+    // Only for visits recorded with traffic fields: before 3 Nov get_started was not recorded, so an old visit that
+    // opened onboarding looks passive whatever the person did.
+    if (quality !== "bot" && a.started !== null && a.captured && !a.active && !a.checkout && nowMs - a.last > UNENGAGED_GRACE_MS) {
+      const found: Signal[] = ["passive_onboarding"];
+      if (a.desktop && a.captured && !a.sourced) found.push("desktop_direct");
+      if (a.firstView !== null && a.started - a.firstView <= INSTANT_OPEN_MS) found.push("instant_open");
+      const verdict = judgeSignals(found);
+      if (verdict.flagged) { quality = "bot"; reasons.push("automated_onboarding"); }
     }
     if (quality === "suspect" && a.checkout) { quality = "human"; reasons.push("paid"); }
     out.set(id, { quality, reasons, firstAt: a.first });
@@ -214,7 +319,8 @@ const REASON_LABELS: Record<string, string> = {
   stored_bot: "crawler or automation user agent",
   stored_suspect: "no browser language or a datacenter / anonymizing network",
   unengaged_direct: "one page view, no source, no interaction",
-  page_burst: "many pages in seconds, no interaction"
+  page_burst: "many pages in seconds, no interaction",
+  automated_onboarding: "opened onboarding with no click or typing, no source or opened within seconds"
 };
 
 /** "3 likely bots (crawler or automation user agent: 3), 5 suspect sessions (...)": the sentence the admin shows. null when nothing was filtered. */
@@ -245,7 +351,21 @@ export type BackfillPlan = {
   pageViewSessions: { before: number; after: number };
   /** Non-human sessions per country (2-letter or "unknown"), for the report. */
   countries: Record<string, { suspect: number; bot: number }>;
+  /** Per UTC window (7 and 14 days): sessions before the backfill (stored bot flags only) and after (this plan applied). */
+  windows: Record<number, WindowCounts>;
 };
+
+/** Sessions by label; `opened` = the ones that reached onboarding (reserve_start). */
+export type LabelCounts = { bot: number; suspect: number; real: number; opened: { bot: number; suspect: number; real: number } };
+export type WindowCounts = { before: LabelCounts; after: LabelCounts };
+
+/** First millisecond of the UTC window of `days` calendar days ending now (today included). Same on any machine time zone. */
+export function utcWindowStart(days: number, nowMs: number): number {
+  const d = new Date(nowMs);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - (days - 1) * 24 * 60 * 60 * 1000;
+}
+
+export const REPORT_WINDOWS = [7, 14] as const;
 
 /** Reclassifies stored events (country, device, referrer, event counts per session, stored quality). Pure: the script does the I/O. */
 export function planBackfill(events: readonly QualityEvent[], nowMs: number): BackfillPlan {
@@ -261,7 +381,23 @@ export function planBackfill(events: readonly QualityEvent[], nowMs: number): Ba
     if (e.event === "page_view") pageView.add(e.session_id);
     if (e.device === "bot") deviceBot.add(e.session_id);
   }
-  const plan: BackfillPlan = { sessions: qualities.size, byQuality: { human: 0, suspect: 0, bot: 0 }, reasons: {}, updates: [], pageViewSessions: { before: 0, after: 0 }, countries: {} };
+  const opened = new Set<string>();
+  for (const e of events) if (e.session_id && e.event === "reserve_start") opened.add(e.session_id);
+  const empty = (): LabelCounts => ({ bot: 0, suspect: 0, real: 0, opened: { bot: 0, suspect: 0, real: 0 } });
+  const windows: Record<number, WindowCounts> = Object.fromEntries(REPORT_WINDOWS.map((d) => [d, { before: empty(), after: empty() }]));
+  const labelOf = (q: Quality): "bot" | "suspect" | "real" => (q === "human" ? "real" : q);
+  for (const [id, q] of qualities) {
+    // Before = what is stored today (device bot, or the quality column); after = the plan applied. Rows with no label count as real.
+    const was: Quality = deviceBot.has(id) ? "bot" : (storedBy.get(id) ?? "human");
+    for (const d of REPORT_WINDOWS) {
+      if (q.firstAt < utcWindowStart(d, nowMs)) continue;
+      for (const [counts, label] of [[windows[d].before, labelOf(was)], [windows[d].after, labelOf(q.quality)]] as const) {
+        counts[label] += 1;
+        if (opened.has(id)) counts.opened[label] += 1;
+      }
+    }
+  }
+  const plan: BackfillPlan = { sessions: qualities.size, byQuality: { human: 0, suspect: 0, bot: 0 }, reasons: {}, updates: [], pageViewSessions: { before: 0, after: 0 }, countries: {}, windows };
   for (const [id, q] of qualities) {
     plan.byQuality[q.quality] += 1;
     if (pageView.has(id)) {

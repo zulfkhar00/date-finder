@@ -7,14 +7,23 @@
 
 /** Between "Onboarding opened" and "Onboarding done". */
 export const ANSWER_STEPS = [
+  { key: "basicsDone", event: "ob_basics_done", label: "Basics accepted" },
   { key: "step2", event: "reserve_step_2", label: "Email screen (guests)" },
   { key: "codeSent", event: "ob_code_sent", label: "Code sent (guests)" },
+  { key: "codeVerified", event: "ob_code_verified", label: "Code accepted (guests)" },
   { key: "step3", event: "reserve_step_3", label: "Signed in with code" },
   { key: "apps", event: "ob_apps", label: "Apps screen" },
   { key: "about", event: "ob_about", label: "About screen" },
   { key: "type", event: "ob_type", label: "Type screen" },
   { key: "photos", event: "ob_photos", label: "Photos screen" },
-  { key: "consent", event: "ob_consent", label: "Consent screen" }
+  { key: "consent", event: "ob_consent", label: "Consent screen" },
+  { key: "consentOk", event: "ob_consent_ok", label: "Consent accepted" }
+] as const;
+
+/** Side events of the code screen, not steps: how many sessions hit each. ob_code_error is split by detail.reason. */
+export const CODE_SIDE_EVENTS = [
+  { event: "ob_code_resend", label: "Asked for another code" },
+  { event: "ob_code_error", label: "Code refused" }
 ] as const;
 
 /** Between "Onboarding done" and "Checkout opened". Also shown to visitors whose country cannot pay (they get a notice there). */

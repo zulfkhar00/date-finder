@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requestSignInCode } from "@/lib/app/code-request";
 import { createAppClient } from "@/lib/app/session";
 import { emailSchema, type LoginState } from "@/lib/app/sign-in-code";
+import { codeErrorReason } from "@/lib/onboarding-events";
 import { recordFirstConfirmation } from "@/lib/signups";
 
 const codeSchema = z.string().trim().regex(/^\d{6,10}$/);
@@ -21,13 +22,13 @@ async function checkCode(formData: FormData): Promise<LoginState> {
   const email = emailSchema.safeParse(formData.get("email"));
   const code = codeSchema.safeParse(formData.get("code"));
   if (!email.success) return { step: "email", error: "Enter a valid email address." };
-  if (!code.success) return { step: "code", email: email.data, error: "Enter the code from the email (digits only)." };
+  if (!code.success) return { step: "code", email: email.data, error: "Enter the code from the email (digits only).", reason: "wrong" };
   try {
     const supabase = await createAppClient();
     const { data, error } = await supabase.auth.verifyOtp({ email: email.data, token: code.data, type: "email" });
     if (error || !data.user) {
       if (error) console.error("Code verification failed", error.code ?? error.status ?? "unknown");
-      return { step: "code", email: email.data, error: "That code is invalid or has expired." };
+      return { step: "code", email: email.data, error: "That code is invalid or has expired.", reason: codeErrorReason(error) };
     }
     // First confirmation of this account (onboarding and standalone login share this check). Never blocks sign-in.
     await recordFirstConfirmation(data.user);

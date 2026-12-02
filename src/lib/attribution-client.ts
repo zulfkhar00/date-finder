@@ -1,6 +1,7 @@
 import { PROBE_SESSION_PREFIX } from "@/lib/internal-traffic";
 import { attributionSchema, cleanVariant, DEFAULT_VARIANT, UTM_KEYS, type Attribution, type ClientEventName } from "@/lib/attribution";
 import { heroLabel, HERO_COOKIE } from "@/lib/hero-experiment";
+import { readClientSignals, watchPresence } from "@/lib/client-signals";
 
 // Browser-only helpers. First-touch attribution lives in a first-party cookie (30 days) so a
 // visitor who comes back later still counts toward the campaign that brought them. The funnel
@@ -124,14 +125,18 @@ export function adoptFunnelSessionId(id: string) {
   } catch { /* storage unavailable */ }
 }
 
-/** Returns true the first time it is called for `key` in this tab session. */
+/**
+ * Returns true the first time it is called for `key` in this tab session. When storage is unavailable it returns
+ * false: with no storage there is no stable session id either, so a once-per-session event is simply not sent
+ * (better no event than one per call under a throwaway id).
+ */
 function firstTimeThisSession(key: string): boolean {
   try {
     if (window.sessionStorage.getItem(ONCE_PREFIX + key)) return false;
     window.sessionStorage.setItem(ONCE_PREFIX + key, "1");
     return true;
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -166,6 +171,8 @@ export type TrackOptions = {
   checkoutId?: string;
   /** Whitelisted checkout detail; the server re-validates and drops anything else. */
   detail?: { code?: string; type?: string; paymentMethod?: string; reason?: string; seconds?: number };
+  /** Extra part of the once-per-session key (e.g. the reason of a refused code), so each reason records once. */
+  onceKey?: string;
   /** Prefer navigator.sendBeacon (survives the page going away); falls back to fetch keepalive. */
   beacon?: boolean;
 };
@@ -193,12 +200,15 @@ export function postFunnelEvent(body: string, preferBeacon: boolean) {
 export function trackEvent(event: ClientEventName, options: TrackOptions = {}) {
   try {
     // Once-per-tab-session key: checkout events are once per Checkout Session (payment_error per code).
-    const onceKey = [event, options.checkoutId, options.detail?.code].filter(Boolean).join(":");
+    watchPresence();
+    const onceKey = [event, options.checkoutId, options.detail?.code, options.onceKey].filter(Boolean).join(":");
     if (options.oncePerSession && !firstTimeThisSession(onceKey)) return;
     const attribution = captureAttribution();
     // Source hints ride on every event (first-touch cookie values); where the visit came from and
     // which page it landed on are only meaningful once, on page_view. The server reduces them.
     const landing = event === "page_view" ? { referrer: externalReferrer(), landingPath: window.location.pathname } : {};
+    // Bot signals ride on the two events a visit always starts with; the server decides what they add up to.
+    const signals = event === "page_view" || event === "reserve_start" ? readClientSignals() : [];
     const body = JSON.stringify({
       sessionId: getFunnelSessionId(),
       event,
@@ -209,6 +219,9 @@ export function trackEvent(event: ClientEventName, options: TrackOptions = {}) {
       utmMedium: attribution.utm_medium,
       utmContent: attribution.utm_content,
       ...(options.checkoutId ? { checkoutId: options.checkoutId, detail: options.detail } : {}),
+      // The one non-checkout detail: the reason token of a refused code (the server keeps nothing else).
+      ...(!options.checkoutId && event === "ob_code_error" && options.detail?.reason ? { detail: { reason: options.detail.reason } } : {}),
+      ...(signals.length ? { signals } : {}),
       ...landing
     });
     postFunnelEvent(body, options.beacon === true);

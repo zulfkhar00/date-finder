@@ -189,11 +189,14 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
         const r = await withTimeout(giveConsent(agreed));
         if (!r.ok) { setError(r.error); return; }
         trackEvent("onboarding_complete", { oncePerSession: true });
+        trackEvent("ob_consent_ok", { oncePerSession: true });
         if (paid) { router.replace("/home"); return; }
       } else if (def.key !== "pay") {
         const r = await withTimeout(saveStep(def.key, payloadFor(def.key, d), step + 1));
         if (!r.ok) { setError(r.error); return; }
       }
+      // The first answers were accepted (checked here for a guest, saved for a member). Once per session, whatever Back does.
+      if (def.key === "basics") trackEvent("ob_basics_done", { oncePerSession: true });
       goTo(Math.min(step + 1, STEPS.length - 1));
     } catch {
       // Dropped connection or a save that never answered: say so and keep the answers on screen.
