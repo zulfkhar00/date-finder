@@ -7,7 +7,7 @@ import { buildDateBookedEmail, buildLoginEmail, buildNeedsYouEmail } from "../sr
 import { buildDemo } from "../src/lib/app/demo-data";
 import {
   MODE_LABELS, SENT_BY_TAG, encodeSystemEvent, parseSystemEvent, systemEventText,
-  APPS, CONSENT_STATEMENT, ageFromBirthday, bubbleSide, buildIcs, canAiSend, canUserSend, chatMode, effectiveStatus, initials, stepSchemas
+  APPS, CONSENT_STATEMENT, ageFromBirthday, birthdayBounds, bubbleSide, buildIcs, canAiSend, canUserSend, chatMode, effectiveStatus, initials, stepSchemas
 } from "../src/lib/app/domain";
 
 // --- takeover state --------------------------------------------------------------------------
@@ -59,6 +59,18 @@ assert.equal(ageFromBirthday("2000-11-05", now), 25, "birthday tomorrow");
 assert.equal(ageFromBirthday("2008-12-01", now), 17);
 assert.equal(ageFromBirthday("2000-02-31", now), null, "impossible date");
 assert.equal(ageFromBirthday("nope", now), null);
+// Birthday date-input bounds sit exactly on the 18-to-99 rule, so the picker opens at valid years.
+for (const at of ["2026-12-02T08:00:00Z", "2028-02-29T12:00:00Z", "2027-01-01T00:30:00Z", "2026-03-01T23:59:00Z"]) {
+  const t = new Date(at), b = birthdayBounds(t);
+  const dayAfter = (s: string) => new Date(Date.parse(s + "T00:00:00Z") + 86_400_000).toISOString().slice(0, 10);
+  const dayBefore = (s: string) => new Date(Date.parse(s + "T00:00:00Z") - 86_400_000).toISOString().slice(0, 10);
+  assert.equal(ageFromBirthday(b.max, t), 18, `${at}: max is 18 today`);
+  assert.equal(ageFromBirthday(dayAfter(b.max), t), 17, `${at}: a day later is 17`);
+  assert.equal(ageFromBirthday(b.min, t), 99, `${at}: min is still 99`);
+  assert.equal(ageFromBirthday(dayBefore(b.min), t), 100, `${at}: a day earlier is 100`);
+}
+assert.deepEqual(birthdayBounds(new Date("2026-12-02T08:00:00Z")), { min: "1926-12-03", max: "2008-12-02" });
+assert.equal(birthdayBounds(new Date("2028-02-29T12:00:00Z")).max, "2010-02-28", "Feb 29 clamps to Feb 28");
 assert.equal(stepSchemas.birthday.safeParse({ birthday: "2015-01-01" }).success, false, "under 18 is rejected");
 assert.equal(stepSchemas.birthday.safeParse({ birthday: "1996-05-14" }).success, true);
 assert.equal(stepSchemas.name.safeParse({ firstName: "  " }).success, true, "name is optional");

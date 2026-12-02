@@ -116,6 +116,21 @@ export function ageFromBirthday(birthday: string, now = new Date()): number | nu
   return age;
 }
 
+/**
+ * min/max for the birthday date input, matching stepSchemas.birthday (18 to 99, UTC like ageFromBirthday):
+ * max is the latest birthday that is 18 today, min the earliest that is still 99. With max = today the desktop
+ * date picker opened at the current month, 25+ years from a visitor's birth year; now it opens at the 18+ edge.
+ * Feb 29 clamps to Feb 28 in non-leap years.
+ */
+export function birthdayBounds(now = new Date()): { min: string; max: string } {
+  const iso = (dt: Date) => dt.toISOString().slice(0, 10);
+  const yearsBack = (n: number) => {
+    const y = now.getUTCFullYear() - n, m = now.getUTCMonth();
+    return new Date(Date.UTC(y, m, Math.min(now.getUTCDate(), new Date(Date.UTC(y, m + 1, 0)).getUTCDate())));
+  };
+  return { min: iso(new Date(yearsBack(100).getTime() + 86_400_000)), max: iso(yearsBack(18)) };
+}
+
 const text = (max: number) => z.string().trim().max(max);
 export const GENDERS = ["man", "woman", "nonbinary"] as const;
 export const INTERESTED_IN = ["men", "women", "nonbinary"] as const;

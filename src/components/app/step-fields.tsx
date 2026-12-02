@@ -1,7 +1,7 @@
 "use client";
 
 import { Check } from "lucide-react";
-import { APPS, APP_LABELS, GENDERS, GOALS, GOAL_LABELS, INTERESTED_IN, type App, type StepName } from "@/lib/app/domain";
+import { APPS, APP_LABELS, GENDERS, GOALS, GOAL_LABELS, INTERESTED_IN, birthdayBounds, type App, type StepName } from "@/lib/app/domain";
 import type { Draft } from "@/lib/app/draft";
 
 export const GENDER_LABELS: Record<string, string> = { man: "Man", woman: "Woman", nonbinary: "Non-binary" };
@@ -24,15 +24,23 @@ function List3({ label, values, onChange, placeholders }: { label: string; value
   );
 }
 
+// The browser's own bubble when a typed birthday is outside the date input's min/max (same words as stepSchemas.birthday).
+const BIRTHDAY_TOO_YOUNG = "You need to be 18 or older.";
+const BIRTHDAY_CHECK_YEAR = "Check the year: NoSwipe is for ages 18 to 99.";
+
 export function StepFields({ step, d, set, compact, error }: Props) {
   const toggle = <T extends string>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  const bounds = birthdayBounds();
   if (step === "name") return (
     <label className="app-field"><span className={compact ? undefined : "sr-only"}>First name</span>
       <input autoFocus={!compact} autoComplete="given-name" name="given-name" maxLength={60} value={d.firstName} onChange={(e) => set({ firstName: e.target.value })} placeholder="First name" /></label>
   );
   if (step === "birthday") return (
     <label className="app-field"><span className={compact ? undefined : "sr-only"}>Birthday</span>
-      <input type="date" autoComplete="bday" value={d.birthday} max={new Date().toISOString().slice(0, 10)} onChange={(e) => set({ birthday: e.target.value })} aria-invalid={error ? true : undefined} aria-describedby={error ? "birthday-error" : undefined} />
+      <input type="date" autoComplete="bday" value={d.birthday} min={bounds.min} max={bounds.max}
+        onChange={(e) => { e.currentTarget.setCustomValidity(""); set({ birthday: e.target.value }); }}
+        onInvalid={(e) => { const v = e.currentTarget.validity; e.currentTarget.setCustomValidity(v.rangeOverflow ? BIRTHDAY_TOO_YOUNG : v.rangeUnderflow ? BIRTHDAY_CHECK_YEAR : ""); }}
+        aria-invalid={error ? true : undefined} aria-describedby={error ? "birthday-error" : undefined} />
       {error ? <p id="birthday-error" className="app-error" role="alert">{error}</p> : null}</label>
   );
   if (step === "who") return (
