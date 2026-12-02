@@ -3,7 +3,7 @@
 // No network, no database. Run with: node --conditions=react-server --import tsx scripts/check-bot-quality.ts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { classifyRequest, botUserAgentReason, CLOUD_ASNS, cloudProviderFromHeaders, describeFiltered, parseAsn, planBackfill, sessionQualities, summariseFiltered, UNENGAGED_GRACE_MS, type QualityEvent } from "../src/lib/bot-quality";
+import { classifyRequest, botUserAgentReason, cleanClientSignals, clientSignals, escalateWithClientSignals, judgeSignals, utcWindowStart, INSTANT_OPEN_MS, type Signal, CLOUD_ASNS, cloudProviderFromHeaders, describeFiltered, parseAsn, planBackfill, sessionQualities, summariseFiltered, UNENGAGED_GRACE_MS, type QualityEvent } from "../src/lib/bot-quality";
 import { computeCheckoutReport } from "../src/lib/checkout-report";
 import { funnelRowAttempts } from "../src/lib/funnel";
 import { computeRealFunnel } from "../src/lib/real-funnel";
@@ -237,14 +237,145 @@ const bq = sessionQualities([
   ...burst(21, 10, 1_200),                                    // scanner: bot
   ...burst(22, 10, 1_200, [ev(22, "get_started", {}, T0 + 20_000)]), // someone clicked Get started: human
   ...burst(23, 10, 1_200, [ev(23, "reserve_step_2", {}, T0 + 20_000)]),
-  ...burst(24, 5, 1_200),                                     // five pages: human
-  ...burst(25, 10, 30_000),                                   // ten pages over 4.5 minutes: reading, human
+  ...burst(24, 5, 1_200, [ev(24, "get_started", {}, T0 + 20_000)]),   // five pages, then a click: human
+  ...burst(25, 10, 30_000, [ev(25, "get_started", {}, T0 + 400_000)]), // ten pages over 4.5 minutes, then a click: reading, human
   ...burst(26, 10, 1_200, [ev(26, "paid", { dedupe_key: "paid:cs_live_26" }, T0 + 20_000)])
 ], NOW);
 const bqOf = (i: number) => bq.get(sid(i))!;
 assert.equal(bqOf(21).quality, "bot"); assert.deepEqual(bqOf(21).reasons, ["page_burst"]);
 for (const i of [22, 23, 24, 25, 26]) assert.equal(bqOf(i).quality, "human", `session ${i}`);
 assert.match(describeFiltered(summariseFiltered(bq, { includeSuspect: false }))!, /many pages in seconds, no interaction: 1/);
+
+
+// ---------- Two signals or nothing ----------
+// Every single signal alone: never a bot.
+const ALL_SIGNALS: Signal[] = ["webdriver", "headless_hint", "no_languages", "never_visible", "no_interaction", "passive_onboarding", "desktop_direct", "instant_open", "datacenter"];
+for (const sig of ALL_SIGNALS) assert.equal(judgeSignals([sig]).flagged, false, `${sig} alone does not flag`);
+assert.equal(judgeSignals([]).flagged, false);
+assert.equal(judgeSignals(["webdriver", "webdriver", "webdriver"]).flagged, false, "the same signal repeated is still one");
+assert.equal(judgeSignals(["webdriver", "headless_hint"]).flagged, false, "two readings of one fact (automation) are one family");
+assert.equal(judgeSignals(["never_visible", "no_interaction"]).flagged, false, "two weak readings of presence are one family");
+assert.equal(judgeSignals(["not_a_signal", "also_not"]).flagged, false, "unknown tokens are ignored");
+// Two families that agree, one strong: a bot.
+assert.equal(judgeSignals(["webdriver", "no_interaction"]).flagged, true);
+assert.equal(judgeSignals(["no_languages", "never_visible"]).flagged, true);
+assert.equal(judgeSignals(["passive_onboarding", "desktop_direct"]).flagged, true);
+assert.equal(judgeSignals(["headless_hint", "no_languages"]).flagged, true);
+// Weak families never flag on their own: a fast real desktop user is direct, instant and has touched nothing yet.
+assert.equal(judgeSignals(["desktop_direct", "instant_open", "no_interaction"]).flagged, false, "fast real desktop user");
+assert.equal(judgeSignals(["datacenter", "never_visible"]).flagged, false);
+
+// Client probe -> signals.
+assert.deepEqual(clientSignals({}), [], "an empty probe says nothing");
+assert.deepEqual(clientSignals({ webdriver: true }), ["webdriver"]);
+assert.deepEqual(clientSignals({ webdriver: false, languages: ["en-US"], userAgent: HUMANS[8][1], everVisible: true, interacted: true }), [], "real desktop Chrome that touched the page");
+assert.deepEqual(clientSignals({ userAgent: CRAWLERS[0][1] }), ["headless_hint"]);
+assert.deepEqual(clientSignals({ languages: [] }), ["no_languages"], "empty navigator.languages");
+assert.deepEqual(clientSignals({ languages: undefined }), [], "a browser with no navigator.languages property is not a signal");
+assert.deepEqual(clientSignals({ languages: null }), []);
+// Mobile Safari without pointer events: nothing touched yet is the only thing it can ever say.
+const safariProbe = { webdriver: false, languages: ["en-US"], userAgent: HUMANS[0][1], everVisible: true, interacted: false };
+assert.deepEqual(clientSignals(safariProbe), ["no_interaction"]);
+assert.equal(judgeSignals(clientSignals(safariProbe)).flagged, false, "mobile Safari without pointer events is never flagged");
+assert.equal(judgeSignals(clientSignals({ ...safariProbe, everVisible: false })).flagged, false, "a background tab nobody has touched yet is still two readings of one fact");
+// Whatever a browser sends is cleaned: only client tokens, once each.
+assert.deepEqual(cleanClientSignals(["webdriver", "webdriver", "passive_onboarding", "x", 5, null]), ["webdriver"], "server-only signals cannot be sent by a browser");
+assert.deepEqual(cleanClientSignals("webdriver"), []);
+assert.deepEqual(cleanClientSignals(undefined), []);
+assert.ok(cleanClientSignals(Array.from({ length: 500 }, () => "webdriver")).length <= 1);
+
+// Request + client together, as /api/event adds them up.
+assert.equal(escalateWithClientSignals("human", [], ["webdriver"]), "human", "one signal changes nothing");
+assert.equal(escalateWithClientSignals("human", [], []), "human");
+assert.equal(escalateWithClientSignals("human", [], ["webdriver", "no_interaction"]), "bot");
+assert.equal(escalateWithClientSignals("suspect", ["no_accept_language"], ["no_interaction"]), "bot", "no header language (locale, strong) + untouched page (presence): two families");
+assert.equal(escalateWithClientSignals("suspect", ["no_accept_language"], ["no_languages"]), "suspect", "header and navigator.languages are the same fact");
+assert.equal(escalateWithClientSignals("human", ["datacenter_asn"], ["never_visible"]), "human", "two weak families never flag");
+assert.equal(escalateWithClientSignals("bot", [], []), "bot", "never lowers");
+assert.match(readFileSync(new URL("../src/app/api/event/route.ts", import.meta.url), "utf8"), /escalateWithClientSignals\(base\.quality, classifyRequest\(request\.headers\)\.reasons, parsed\.data\.signals\)/);
+
+// ---------- Stored-field rule (read time and backfill): onboarding opened with no human action ----------
+const D0 = Date.parse("2026-12-02T12:00:00Z");
+const DNOW = D0 + 6 * 60 * 60 * 1000;
+let dn = 0;
+const dsid = (i: number) => `${String(i + 500).padStart(8, "0")}-2222-4222-8222-222222222222`;
+const dev = (i: number, event: string, extra: Partial<TrafficEvent> = {}, at = D0): TrafficEvent => ({ created_at: iso(at + dn++), event, session_id: dsid(i), variant: "noswipe", utm_campaign: null, dedupe_key: null, ...extra });
+const desk = { device: "desktop", landing_path: "/ai-dating-assistant", country: "SG" };
+const dq = sessionQualities([
+  // 1: the 2 Dec pattern: desktop, direct, page_view then reserve_start 3 s later, nothing else
+  dev(1, "page_view", desk), dev(1, "reserve_start", {}, D0 + 3_000),
+  // 2: same plus the country notice (passive too)
+  dev(2, "page_view", desk), dev(2, "reserve_start", {}, D0 + 2_000), dev(2, "checkout_blocked_country", {}, D0 + 2_500),
+  // 3: a fast real desktop user: direct, opened in 4 s, but clicked Get started first
+  dev(3, "page_view", desk), dev(3, "get_started", {}, D0 + 2_500), dev(3, "reserve_start", {}, D0 + 4_000),
+  // 4: passive, from Instagram, opened in 3 s: behaviour (strong) + timing (weak) are two families
+  dev(4, "page_view", { ...desk, utm_source: "instagram", country: "US" }), dev(4, "reserve_start", {}, D0 + 3_000),
+  // 5: passive, direct desktop, opened after 5 minutes: behaviour + origin = flagged
+  dev(5, "page_view", desk), dev(5, "reserve_start", {}, D0 + 300_000),
+  // 6: mobile, direct, passive, slow: only passive onboarding
+  dev(6, "page_view", { ...desk, device: "mobile" }), dev(6, "reserve_start", {}, D0 + 5 * 60_000),
+  // 7: too young to judge (last event a minute ago)
+  dev(7, "page_view", desk, DNOW - 60_000), dev(7, "reserve_start", {}, DNOW - 58_000),
+  // 8: passive, direct desktop, but paid
+  dev(8, "page_view", desk), dev(8, "reserve_start", {}, D0 + 3_000), dev(8, "paid", { dedupe_key: "paid:cs_live_d8" }, D0 + 60_000),
+  // 9: a member's reload: reserve_start alone, no page_view (no timing signal), mobile
+  dev(9, "reserve_start", { device: "mobile", country: "US", landing_path: "/onboarding" }),
+  // 10: reaches the email screen: a person
+  dev(10, "page_view", desk), dev(10, "reserve_start", {}, D0 + 3_000), dev(10, "reserve_step_2", {}, D0 + 20_000),
+  // 11: passive, from Instagram, slow (a person who opened it and left): one signal
+  dev(11, "page_view", { ...desk, utm_source: "instagram", country: "US" }), dev(11, "reserve_start", {}, D0 + 120_000)
+], DNOW);
+const dqOf = (i: number) => dq.get(dsid(i))!;
+assert.equal(dqOf(1).quality, "bot"); assert.deepEqual(dqOf(1).reasons, ["automated_onboarding"]);
+assert.equal(dqOf(2).quality, "bot", "country-notice sessions are passive too");
+assert.equal(dqOf(3).quality, "human", "a fast real desktop user who clicked is never flagged");
+assert.equal(dqOf(4).quality, "bot", "passive onboarding opened within seconds, whatever the source");
+assert.equal(dqOf(5).quality, "bot");
+assert.equal(dqOf(6).quality, "human", "mobile direct and slow: passive onboarding is the only signal");
+assert.equal(dqOf(7).quality, "human", "a visit too young to judge is not flagged");
+assert.equal(dqOf(8).quality, "human", "paid is never a bot");
+assert.equal(dqOf(9).quality, "human", "no page_view and mobile: one signal");
+assert.equal(dqOf(10).quality, "human");
+assert.equal(dqOf(11).quality, "human", "a slow bounce from a real source: one signal");
+assert.ok(INSTANT_OPEN_MS <= 60_000);
+
+// ---------- Backfill: counts per UTC window, before and after, idempotent ----------
+const DAYMS = 86_400_000;
+const bfEvents: QualityEvent[] = [
+  { created_at: iso(D0), event: "page_view", session_id: dsid(31), device: "desktop", landing_path: "/", country: "NL" }, { created_at: iso(D0 + 2_000), event: "reserve_start", session_id: dsid(31) },
+  { created_at: iso(D0), event: "page_view", session_id: dsid(32), device: "desktop", landing_path: "/", country: "US", utm_source: "google" }, { created_at: iso(D0 + 9_000), event: "get_started", session_id: dsid(32) }, { created_at: iso(D0 + 12_000), event: "reserve_start", session_id: dsid(32) },
+  { created_at: iso(D0 - 10 * DAYMS), event: "page_view", session_id: dsid(33), device: "desktop", landing_path: "/", country: "NL" }, { created_at: iso(D0 - 10 * DAYMS + 2_000), event: "reserve_start", session_id: dsid(33) },
+  { created_at: iso(D0), event: "page_view", session_id: dsid(34), device: "bot", landing_path: "/", country: "US" }
+];
+const bplan = planBackfill(bfEvents, DNOW);
+assert.equal(bplan.byQuality.bot, 3, "31 and 33 by the rule, 34 by device");
+assert.equal(bplan.byQuality.human, 1);
+const w7 = bplan.windows[7], w14 = bplan.windows[14];
+assert.deepEqual([w7.before.bot, w7.before.real, w7.after.bot, w7.after.real], [1, 2, 2, 1], "7 d: only 34 was a bot before; 31 joins it; 32 stays real");
+assert.deepEqual([w7.before.opened.real, w7.after.opened.real, w7.after.opened.bot], [2, 1, 1], "7 d, reached onboarding");
+assert.deepEqual([w14.before.bot, w14.before.real, w14.after.bot, w14.after.real], [1, 3, 3, 1], "14 d includes the session from 10 days ago");
+const applied = bfEvents.map((e) => { const u = bplan.updates.find((x) => x.sessionId === e.session_id); return u ? { ...e, quality: u.quality, device: u.quality === "bot" ? "bot" : e.device } : e; });
+const again = planBackfill(applied, DNOW);
+assert.equal(again.updates.length, 0, "a second run writes nothing (idempotent)");
+assert.equal(again.byQuality.bot, 3);
+assert.deepEqual(again.windows[7].after, w7.after, "the same numbers after a re-run");
+assert.deepEqual(again.windows[7].before, w7.after, "after the first run, 'before' equals the earlier 'after'");
+
+// ---------- 7 d / 14 d windows are UTC, whatever the machine zone ----------
+const LATE = Date.parse("2026-12-02T01:30:00Z"); // still 1 Dec in Los Angeles
+assert.equal(new Date(utcWindowStart(7, LATE)).toISOString(), "2026-11-26T00:00:00.000Z", "today (2 Dec UTC) + the six UTC days before");
+assert.equal(new Date(utcWindowStart(14, LATE)).toISOString(), "2026-11-19T00:00:00.000Z");
+assert.equal(new Date(utcWindowStart(7, Date.parse("2026-12-02T23:59:59Z"))).toISOString(), "2026-11-26T00:00:00.000Z", "same day, last second");
+assert.equal(new Date(utcWindowStart(7, Date.parse("2026-12-03T00:00:00Z"))).toISOString(), "2026-11-27T00:00:00.000Z", "rolls at UTC midnight");
+assert.equal(new Date(utcWindowStart(1, LATE)).toISOString(), "2026-12-02T00:00:00.000Z");
+
+// ---------- UA list: AI fetchers, uptime and SEO tools; real browsers stay human ----------
+for (const ua of ["Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.1; +https://openai.com/gptbot)", "Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)", "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot", "Mozilla/5.0 (compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)", "Mozilla/5.0 (compatible; Amazonbot/0.1)", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)", "Mozilla/5.0 (compatible; SemrushBot/7~bl)", "Mozilla/5.0 (compatible; DotBot/1.2; +https://opensiteexplorer.org/dotbot)", "Mozilla/5.0 (compatible; StatusCake_Pagespeed_Indev)", "Mozilla/5.0 (compatible; Better Uptime Bot 1.0)", "Screaming Frog SEO Spider/20.0", "Mozilla/5.0 (compatible; Sitebulb/7)", "Mozilla/5.0 (compatible; Cypress)", "PostmanRuntime/7.37.0", "python-httpx/0.27.0", "Mozilla/5.0 (compatible; CCBot/2.0; +https://commoncrawl.org/faq/)", "Mozilla/5.0 (compatible; Datadog Synthetic Monitoring Robot)"]) {
+  assert.ok(botUserAgentReason(ua), `${ua.slice(0, 40)} is a bot UA`);
+  assert.equal(classifyRequest(h({ "user-agent": ua, ...LANG })).quality, "bot");
+}
+assert.equal(botUserAgentReason("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1 Pinterest for iOS/12.0"), null, "an in-app browser UA that names a social app stays human");
+assert.equal(botUserAgentReason("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"), null, "desktop Safari (AppleWebKit contains 'apple')");
 
 // ---------- Wiring ----------
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");

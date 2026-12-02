@@ -64,6 +64,12 @@ async function main() {
   const topCountries = Object.entries(plan.countries).sort((a, b) => b[1].suspect + b[1].bot - (a[1].suspect + a[1].bot)).slice(0, 10);
   console.log("non-human by country:", JSON.stringify(Object.fromEntries(topCountries)));
   console.log(`sessions to write: ${plan.updates.length}`);
+  // Counts only, per UTC window (today included). "opened" = sessions that reached onboarding.
+  for (const [d, w] of Object.entries(plan.windows)) {
+    const fmt = (c: typeof w.before) => `bot ${c.bot}, suspect ${c.suspect}, real ${c.real} (opened onboarding: bot ${c.opened.bot}, suspect ${c.opened.suspect}, real ${c.opened.real})`;
+    console.log(`${d} d UTC  before: ${fmt(w.before)}`);
+    console.log(`${d} d UTC  after:  ${fmt(w.after)}`);
+  }
 
   if (!apply) { console.log("Nothing written. Re-run with --apply to write."); return; }
   if (!hasQuality) { console.error("The quality column does not exist. Apply supabase/2026-11-22-session-quality.sql first."); process.exit(1); }
