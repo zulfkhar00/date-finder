@@ -10,6 +10,7 @@ import { CHECKOUT_DIAGNOSTIC_EVENTS } from "@/lib/checkout-events";
 import { internalSessionIds, splitReservations, type ReservationRow } from "@/lib/real-funnel";
 import { isHeroLabel } from "@/lib/hero-experiment";
 import { perStep, stepOf, type StepKey } from "@/lib/onboarding-funnel";
+import { isCodeErrorReason } from "@/lib/onboarding-events";
 import { DIRECT_CHANNEL, NOT_CAPTURED_CHANNEL, resolveChannel, normalizeChannel } from "@/lib/traffic";
 
 export const MIN = 60_000;
@@ -38,6 +39,8 @@ export type TrafficEvent = {
   country?: string | null;
   /** human / suspect / bot (supabase/2026-11-22-session-quality.sql); null on rows from before it. */
   quality?: string | null;
+  /** Whitelisted detail (only the reason of an ob_code_error is read here). */
+  detail?: { reason?: unknown } | null;
 };
 
 export type Session = {
@@ -62,6 +65,10 @@ export type Session = {
   done: boolean;
   /** Onboarding screens this visit reached (src/lib/onboarding-funnel.ts). */
   screens: Set<StepKey>;
+  /** "Resend code" was pressed in this visit. */
+  codeResend: boolean;
+  /** Reasons a code was refused in this visit (wrong / expired / too_many; "unknown" when the row carries none). */
+  codeErrors: Set<string>;
 };
 
 export type TrafficModel = {
@@ -105,7 +112,7 @@ export function buildTrafficModel(events: TrafficEvent[], allReservations: Reser
     }
     let s = sessions.get(e.session_id);
     if (!s) {
-      s = { id: e.session_id, firstAt: at, lastAt: at, captured: false, channel: NOT_CAPTURED_CHANNEL, refHost: null, landing: null, device: null, country: null, ref: null, heroVariant: null, pageView: false, getStarted: false, opened: false, step2: false, step3: false, done: false, screens: new Set() };
+      s = { id: e.session_id, firstAt: at, lastAt: at, captured: false, channel: NOT_CAPTURED_CHANNEL, refHost: null, landing: null, device: null, country: null, ref: null, heroVariant: null, pageView: false, getStarted: false, opened: false, step2: false, step3: false, done: false, screens: new Set(), codeResend: false, codeErrors: new Set() };
       sessions.set(e.session_id, s);
       raw.set(e.session_id, { utm: null, ref: null, app: null });
     }
@@ -128,6 +135,8 @@ export function buildTrafficModel(events: TrafficEvent[], allReservations: Reser
     else if (e.event === "onboarding_complete") s.done = true;
     const screen = stepOf(e.event);
     if (screen) s.screens.add(screen);
+    if (e.event === "ob_code_resend") s.codeResend = true;
+    if (e.event === "ob_code_error") s.codeErrors.add(isCodeErrorReason(e.detail?.reason) ? e.detail.reason : "unknown");
   }
   for (const s of sessions.values()) {
     // Crawlers that run JS (Lighthouse, site audits) are not visitors; suspect sessions are left out unless asked for.
@@ -147,12 +156,17 @@ export const EMPTY_TOTALS: Totals = { visitors: 0, getStarted: 0, opened: 0, ste
 
 export type StackedSeries = { buckets: number[]; bucketMs: number; channels: string[]; values: number[][] };
 
+export type CodeSide = { resend: number; refused: number; byReason: Record<"wrong" | "expired" | "too_many" | "unknown", number> };
+export const emptyCodeSide = (): CodeSide => ({ resend: 0, refused: 0, byReason: { wrong: 0, expired: 0, too_many: 0, unknown: 0 } });
+
 export type PeriodStats = {
   fromMs: number;
   toMs: number;
   totals: Totals;
   /** Visits that reached each onboarding screen, for the drop-off funnel. Same sessions as `totals`. */
   screens: Record<StepKey, number>;
+  /** Visits that pressed "Resend code" / had a code refused, in the same sessions as `totals`. */
+  codeSide: CodeSide;
   channels: DimRow[];
   landing: DimRow[];
   devices: DimRow[];
@@ -187,6 +201,7 @@ export function periodStats(model: TrafficModel, fromMs: number, toMs: number, t
   const inRange = (ms: number) => ms >= fromMs && ms < toMs;
   const totals: Totals = { ...EMPTY_TOTALS };
   const screens = perStep(() => 0);
+  const codeSide = emptyCodeSide();
   const tables: Record<Dim, Map<string, DimRow>> = { channel: new Map(), landing: new Map(), device: new Map(), country: new Map() };
   const row = (dim: Dim, key: string) => {
     let r = tables[dim].get(key);
@@ -215,6 +230,9 @@ export function periodStats(model: TrafficModel, fromMs: number, toMs: number, t
     if (s.step3) bump(s, "step3");
     if (s.done) bump(s, "done");
     for (const key of s.screens) screens[key] += 1;
+    if (s.codeResend) codeSide.resend += 1;
+    if (s.codeErrors.size) codeSide.refused += 1;
+    for (const reason of s.codeErrors) codeSide.byReason[reason as keyof CodeSide["byReason"]] += 1;
   }
 
   const paidDurations: number[] = [];
@@ -254,7 +272,7 @@ export function periodStats(model: TrafficModel, fromMs: number, toMs: number, t
   }
 
   return {
-    fromMs, toMs, totals, screens,
+    fromMs, toMs, totals, screens, codeSide,
     channels: finish("channel"), landing: finish("landing"), devices: finish("device"), countries: finish("country"),
     referrerHosts: [...hosts].map(([key, visitors]) => ({ key, visitors })).sort((a, b) => b.visitors - a.visitors || a.key.localeCompare(b.key)),
     firstTouch: [...firstTouch.values()].sort((a, b) => b.paid - a.paid || b.checkouts - a.checkouts || a.key.localeCompare(b.key)),
