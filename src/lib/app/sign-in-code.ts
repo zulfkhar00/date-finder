@@ -5,10 +5,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildLoginEmail, type AppEmail } from "../app-emails";
 import { createSendLimiter, networkKey, sendLimitMessage } from "./code-send-limit";
 import { HONEYPOT_FIELD } from "./decoy-field-name";
+import type { CodeErrorReason } from "../onboarding-events";
 
 /** "existing" is /login: it mails only people we already know. "signup" is onboarding: it creates the account. */
 export type CodeMode = "existing" | "signup";
-export type LoginState = { step: "email" | "code" | "done"; email?: string; error?: string; notice?: string };
+export type LoginState = { step: "email" | "code" | "done"; email?: string; error?: string; notice?: string;
+  /** Why a code was refused, for the funnel only (wrong / too_many from here; the browser upgrades to expired by the code's age). */
+  reason?: CodeErrorReason };
 export type Delivery = "sent" | "no_account" | "failed";
 
 export const emailSchema = z.email().max(254).transform((v) => v.trim().toLowerCase());

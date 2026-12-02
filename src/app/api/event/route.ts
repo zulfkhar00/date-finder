@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { clientEventSchema } from "@/lib/attribution";
+import { classifyRequest, escalateWithClientSignals } from "@/lib/bot-quality";
 import { CHECKOUT_CLIENT_EVENTS, clientDedupeKey, type CheckoutClientEvent } from "@/lib/checkout-events";
 import { accountFromRequest } from "@/lib/funnel-account-request";
 import { insertClientFunnelEvent } from "@/lib/funnel";
 import { isNonProductionOrigin } from "@/lib/internal-traffic";
+import { isCodeErrorReason, isOnboardingOnceEvent, onboardingDedupeKey } from "@/lib/onboarding-events";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { FIRST_TOUCH_COOKIE, FIRST_TOUCH_MAX_AGE, firstTouchFromTraffic, serializeFirstTouch, shouldSetFirstTouch, trafficFromRequest } from "@/lib/traffic";
 
@@ -61,7 +63,11 @@ export async function POST(request: Request) {
 
   // Reduced here and nowhere else: the UA and geo headers are read, then dropped.
   const selfHost = process.env.SITE_URL ? new URL(process.env.SITE_URL).hostname : undefined;
-  const traffic = trafficFromRequest(parsed.data, request.headers, selfHost);
+  const base = trafficFromRequest(parsed.data, request.headers, selfHost);
+  // The browser's own report (webdriver, no languages, never visible, nothing touched) joins the request's. One
+  // signal changes nothing; two families that agree, one of them strong, make the visit a bot (device 'bot').
+  const escalated = escalateWithClientSignals(base.quality, classifyRequest(request.headers).reasons, parsed.data.signals);
+  const traffic = escalated === "bot" && base.quality !== "bot" ? { ...base, quality: escalated, device: "bot" as const } : base;
 
   let supabase;
   try {
@@ -77,10 +83,14 @@ export async function POST(request: Request) {
   // A signed-in browser's events carry the account (id + internal flag), so a founder who leaves before
   // checkout is not counted as a visitor. Guests stay account-less; the sign-in cookie is the only input.
   const account = await accountFromRequest(request);
+  // The per-step onboarding events are recorded once per funnel session (once per reason for a refused code).
+  const onceEvent = isOnboardingOnceEvent(parsed.data.event) ? parsed.data.event : null;
+  const reason = onceEvent === "ob_code_error" && isCodeErrorReason(parsed.data.detail.reason) ? parsed.data.detail.reason : undefined;
   const result = await insertClientFunnelEvent(supabase, {
     event: parsed.data.event,
     account,
     ...(isCheckoutEvent && checkoutId ? { dedupeKey: clientDedupeKey(parsed.data.event as CheckoutClientEvent, checkoutId, parsed.data.detail), detail: parsed.data.detail } : {}),
+    ...(onceEvent ? { dedupeKey: onboardingDedupeKey(onceEvent, parsed.data.sessionId, reason), ...(reason ? { detail: { reason } } : {}) } : {}),
     sessionId: parsed.data.sessionId,
     variant: parsed.data.variant,
     utmCampaign: parsed.data.utmCampaign,

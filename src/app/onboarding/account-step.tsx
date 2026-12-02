@@ -4,7 +4,8 @@ import { useActionState, useEffect, useRef, useState } from "react";
 import { DecoyField } from "@/components/app/decoy-field";
 import { getFunnelSessionId, trackEvent } from "@/lib/attribution-client";
 import { verifyCodeInline } from "@/app/login/actions";
-import { PENDING_CODE_KEY, parsePendingCode, pendingCodeValue } from "@/lib/app/onboarding-flow";
+import { PENDING_CODE_KEY, PENDING_CODE_TTL_MS, parsePendingCode, pendingCodeValue } from "@/lib/app/onboarding-flow";
+import { refineCodeError } from "@/lib/onboarding-events";
 import { dropHandoff, saveHandoff } from "@/lib/app/link-handoff";
 import type { LoginState } from "@/lib/app/sign-in-code";
 import { requestSignupCode } from "./actions";
@@ -16,6 +17,13 @@ function startState(): LoginState {
     if (email) return { step: "code", email };
   } catch { /* storage unavailable */ }
   return { step: "email" };
+}
+/** When the code still on its way was sent (from the tab's storage), or null. */
+function storedSentAt(): number | null {
+  try {
+    const at = (JSON.parse(window.sessionStorage.getItem(PENDING_CODE_KEY) ?? "null") as { at?: unknown } | null)?.at;
+    return typeof at === "number" ? at : null;
+  } catch { return null; }
 }
 function forgetPendingCode() {
   try { window.sessionStorage.removeItem(PENDING_CODE_KEY); } catch { /* storage unavailable */ }
@@ -44,14 +52,27 @@ function Inner({ onSignedIn, onCodeSent, restart }: { onSignedIn: () => void; on
   // The server says "New code sent." for every send; only worth showing once the visitor asked for another one.
   const [resent, setResent] = useState(false);
   useEffect(() => {
-    if (verified.step === "done" && !fired.current) { fired.current = true; forgetPendingCode(); setFinishing(true); onSignedIn(); }
+    if (verified.step === "done" && !fired.current) {
+      fired.current = true;
+      // Counted here, before onSignedIn: the page can re-render as a member and unmount this step before it finishes.
+      trackEvent("ob_code_verified", { oncePerSession: true });
+      forgetPendingCode(); setFinishing(true); onSignedIn();
+    }
   }, [verified.step, onSignedIn]);
+  // A refused code: only the reason is recorded (wrong / expired / too_many), once per reason per session. Never the code or the address.
+  const sentAt = useRef<number | null>(storedSentAt());
+  useEffect(() => {
+    if (!verified.error || !verified.reason) return;
+    const reason = refineCodeError(verified.reason, sentAt.current, Date.now(), PENDING_CODE_TTL_MS);
+    trackEvent("ob_code_error", { oncePerSession: true, onceKey: reason, detail: { reason } });
+  }, [verified]);
 
   const codeSent = sent.step === "code" && Boolean(sent.email);
   useEffect(() => { onCodeSent?.(codeSent); if (codeSent) trackEvent("ob_code_sent", { oncePerSession: true }); }, [codeSent, onCodeSent]);
   useEffect(() => {
     // Only a real send is remembered; a refused resend and the restored state keep the original time.
     if (sent === initial || sent.error || sent.step !== "code" || !sent.email) return;
+    sentAt.current = Date.now();
     try { window.sessionStorage.setItem(PENDING_CODE_KEY, pendingCodeValue(sent.email)); } catch { /* storage unavailable */ }
     // For the emailed link, which opens in another tab.
     try { saveHandoff(window.sessionStorage, window.localStorage, sent.email, getFunnelSessionId()); } catch { /* storage unavailable */ }
@@ -92,7 +113,7 @@ function Inner({ onSignedIn, onCodeSent, restart }: { onSignedIn: () => void; on
         {verifying || finishing ? <><span className="app-spinner" aria-hidden /> {finishing ? "Saving…" : "Checking…"}</> : "Continue"}
       </button>
       <div className="app-auth-links">
-        <button type="submit" className="app-link" formAction={sendAction} formNoValidate onClick={() => setResent(true)} disabled={verifying || sending || finishing} aria-busy={sending}>{sending ? "Sending…" : "Resend code"}</button>
+        <button type="submit" className="app-link" formAction={sendAction} formNoValidate onClick={() => { setResent(true); trackEvent("ob_code_resend", { oncePerSession: true }); }} disabled={verifying || sending || finishing} aria-busy={sending}>{sending ? "Sending…" : "Resend code"}</button>
         <button type="button" className="app-link" onClick={restart} disabled={verifying || finishing}>Change email</button>
       </div>
     </form>

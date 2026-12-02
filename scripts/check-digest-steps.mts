@@ -22,7 +22,7 @@ const onboardingSource = ["flow.tsx", "account-step.tsx"].map((f) => readFileSyn
 for (const event of listed) assert.ok(onboardingSource.includes(`"${event}"`), `nothing in onboarding sends ${event}`);
 
 // ---- synthetic visits ----
-const NEW_GUEST = ["page_view", "get_started", "reserve_start", "reserve_step_2", "ob_code_sent", "reserve_step_3", "ob_apps", "ob_about", "ob_type", "ob_photos", "ob_consent", "onboarding_complete", "ob_pay"];
+const NEW_GUEST = ["page_view", "get_started", "reserve_start", "ob_basics_done", "reserve_step_2", "ob_code_sent", "ob_code_verified", "reserve_step_3", "ob_apps", "ob_about", "ob_type", "ob_photos", "ob_consent", "ob_consent_ok", "onboarding_complete", "ob_pay"];
 const events: EventRow[] = [];
 let n = 0;
 function visit(names: string[], at: number, extra: Partial<EventRow> = {}, id = `visit-${++n}`) {
@@ -78,14 +78,17 @@ assert.equal(text, [
   "Get started clicks: 16 (30d 96)",
   "Confirmed signups (first email confirmation): 3 (30d 31)",
   "Onboarding opened: 14 (30d 89)",
+  "· Basics accepted: 9 (30d 61)",
   "· Email screen (guests): 9 (30d 61)",
   "· Code sent (guests): 6 (30d 41)",
+  "· Code accepted (guests): 4 (30d 30)",
   "· Signed in with code: 4 (30d 30)",
   "· Apps screen: 4 (30d 30)",
   "· About screen: 3 (30d 24)",
   "· Type screen: 3 (30d 22)",
   "· Photos screen: 3 (30d 20)",
   "· Consent screen: 2 (30d 16)",
+  "· Consent accepted: 2 (30d 14)",
   "Onboarding done: 2 (30d 14)",
   "· Pay screen: 3 (30d 15)",
   "Checkout opened: 1 (30d 6)",
