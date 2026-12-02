@@ -129,7 +129,7 @@ for (const guide of guides) {
 assert.equal(metaTitles.size, guides.length, "title tags must be unique");
 assert.equal(queries.size, guides.length, "target queries must be unique");
 
-assert.equal(aiPages.length, 45);
+assert.equal(aiPages.length, 47);
 for (const page of aiPages) {
   assert.equal(page.answer.split(/(?<=[.!?])\s+/).length, 2, `${page.path}: direct answer must be exactly two sentences`);
   assert.ok(page.faqs.length >= 4, `${page.path}: FAQ block`);
@@ -138,9 +138,9 @@ for (const page of aiPages) {
   assert.doesNotMatch([page.answer, ...page.sections.flatMap((x) => x.paragraphs)].join(" "), /\d+\s?%/i, `${page.path}: no stats`); // automation positioning allowed (Miko, 4 Nov 2026)
 }
 // Done-for-you intent pages: positioning, no prices or waitlist language, steps, related links resolve, linked from home and footer.
-const servicePaths = aiPages.slice(33).map((p) => p.path);
+const servicePaths = aiPages.slice(33, 45).map((p) => p.path);
 assert.equal(servicePaths.length, 12);
-for (const page of aiPages.slice(33)) {
+for (const page of aiPages.slice(33, 45)) {
   const all = JSON.stringify(page);
   assert.doesNotMatch(all, /\$\s?\d|wait-?list|\breserve|screenshot|guarantee/i, `${page.path}: banned phrasing`);
   assert.ok(page.steps && page.steps.length === 3, `${page.path}: three-step how it works`);

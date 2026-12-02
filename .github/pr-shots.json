@@ -11,6 +11,8 @@
     "/reserve",
     "/guides",
     "/ai-dating-assistant",
+    "/vs/known",
+    "/vs/sitch",
     "/privacy"
   ],
   "env": {
