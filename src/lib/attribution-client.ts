@@ -114,6 +114,16 @@ export function getFunnelSessionId(): string {
   }
 }
 
+/** Continues, in this tab, a visit that asked for its sign-in code in another tab of this browser, so it is counted once. */
+export function adoptFunnelSessionId(id: string) {
+  try {
+    // A founder or QA preview visit stays a probe in the new tab too.
+    if (id.startsWith(PROBE_SESSION_PREFIX) && !isInternalBrowser()) window.sessionStorage.setItem(QA_KEY, "1");
+    window.sessionStorage.setItem(SESSION_KEY, id);
+    window.sessionStorage.setItem(ONCE_PREFIX + "reserve_start", "1"); // the first tab already sent it
+  } catch { /* storage unavailable */ }
+}
+
 /** Returns true the first time it is called for `key` in this tab session. */
 function firstTimeThisSession(key: string): boolean {
   try {

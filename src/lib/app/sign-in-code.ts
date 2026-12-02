@@ -4,14 +4,12 @@ import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildLoginEmail, type AppEmail } from "../app-emails";
 import { createSendLimiter, networkKey, sendLimitMessage } from "./code-send-limit";
+import { HONEYPOT_FIELD } from "./decoy-field-name";
 
 /** "existing" is /login: it mails only people we already know. "signup" is onboarding: it creates the account. */
 export type CodeMode = "existing" | "signup";
 export type LoginState = { step: "email" | "code" | "done"; email?: string; error?: string; notice?: string };
 export type Delivery = "sent" | "no_account" | "failed";
-
-/** Name of the hidden decoy field in both email forms. People never see it; form-filling bots fill every input. */
-export const HONEYPOT_FIELD = "website";
 
 export const emailSchema = z.email().max(254).transform((v) => v.trim().toLowerCase());
 const SEND_FAILED = "Couldn't send the email right now. Wait a minute and try again.";
@@ -91,7 +89,11 @@ export function createCodeRequester(env: RequestEnv) {
     const email = parsed.data;
     // A filled decoy field means a bot. It gets the same "code sent" screen, but no account is created and nothing is mailed.
     const decoy = formData.get(HONEYPOT_FIELD);
-    if (typeof decoy === "string" && decoy.trim() !== "") return { step: "code", email, notice: "New code sent." };
+    if (typeof decoy === "string" && decoy.trim() !== "") {
+      // The only trace of a dropped request, so it can be counted. Mode only: never the address, the IP or the value.
+      console.warn(`sign-in-code: decoy filled mode=${mode}`);
+      return { step: "code", email, notice: "New code sent." };
+    }
     if (!env.ready()) return { step: "email", email, error: SEND_FAILED };
 
     const now = env.now?.() ?? Date.now();

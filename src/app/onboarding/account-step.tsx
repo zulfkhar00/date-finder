@@ -1,9 +1,11 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
-import { trackEvent } from "@/lib/attribution-client";
+import { DecoyField } from "@/components/app/decoy-field";
+import { getFunnelSessionId, trackEvent } from "@/lib/attribution-client";
 import { verifyCodeInline } from "@/app/login/actions";
 import { PENDING_CODE_KEY, parsePendingCode, pendingCodeValue } from "@/lib/app/onboarding-flow";
+import { dropHandoff, saveHandoff } from "@/lib/app/link-handoff";
 import type { LoginState } from "@/lib/app/sign-in-code";
 import { requestSignupCode } from "./actions";
 
@@ -17,6 +19,7 @@ function startState(): LoginState {
 }
 function forgetPendingCode() {
   try { window.sessionStorage.removeItem(PENDING_CODE_KEY); } catch { /* storage unavailable */ }
+  try { dropHandoff(window.localStorage); } catch { /* storage unavailable */ }
 }
 
 /**
@@ -50,14 +53,14 @@ function Inner({ onSignedIn, onCodeSent, restart }: { onSignedIn: () => void; on
     // Only a real send is remembered; a refused resend and the restored state keep the original time.
     if (sent === initial || sent.error || sent.step !== "code" || !sent.email) return;
     try { window.sessionStorage.setItem(PENDING_CODE_KEY, pendingCodeValue(sent.email)); } catch { /* storage unavailable */ }
+    // For the emailed link, which opens in another tab.
+    try { saveHandoff(window.sessionStorage, window.localStorage, sent.email, getFunnelSessionId()); } catch { /* storage unavailable */ }
   }, [sent, initial]);
 
   if (sent.step !== "code" || !sent.email) {
     return (
       <form action={sendAction} className="app-form" style={{ marginTop: 22 }}>
-        <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
-          <label>Leave this field empty<input type="text" name="website" tabIndex={-1} autoComplete="off" defaultValue="" /></label>
-        </div>
+        <DecoyField />
         <label className="app-field">
           <span className="sr-only">Email</span>
           <input type="email" name="email" autoComplete="email" inputMode="email" required autoFocus defaultValue={sent.email ?? ""} readOnly={sending} placeholder="you@example.com" />
