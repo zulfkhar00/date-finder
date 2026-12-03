@@ -29,9 +29,13 @@ export type FailureRow = { reason: string; source: "stripe" | "browser"; attempt
 export type CheckoutDimRow = { key: string; opened: number; ready: number; submitted: number; paid: number; failed: number };
 export type CheckoutOutcomes = { paid: number; failed: number; expired: number; left: number; open: number };
 
+/** Checkouts opened in the window by what was seen on them; one checkout can be in several. The daily digest's lines. */
+export type CheckoutSignals = { opened: number; formLoaded: number; formError: number; payPressed: number; paymentFailed: number; closedUnpaid: number };
+
 export type CheckoutReport = {
   sinceDays: number;
   steps: CheckoutStep[];
+  signals: CheckoutSignals;
   outcomes: CheckoutOutcomes;
   failures: FailureRow[];
   byCountry: CheckoutDimRow[];
@@ -200,11 +204,23 @@ export function computeCheckoutReport(events: CheckoutEventRow[], reservationRow
     return [...rows.values()].sort((a, b) => b.opened - a.opened || a.key.localeCompare(b.key));
   };
 
+  const count = (has: (c: Checkout) => boolean) => inWindow.filter(has).length;
+  const signals: CheckoutSignals = {
+    opened: inWindow.length,
+    formLoaded: count((c) => c.ready),
+    formError: count((c) => c.failures.some((f) => f.reason.startsWith("load:"))),
+    payPressed: count((c) => c.submitted),
+    paymentFailed: count((c) => c.failures.some((f) => f.source === "stripe" || f.reason.startsWith("browser:"))),
+    // A close report from a checkout that went on to pay is the tab being hidden (the bank's page), not leaving.
+    closedUnpaid: count((c) => c.closed && !c.paid)
+  };
+
   excluded.suspect = suspectIds.size;
   const inWindowSession = (firstAt: number) => firstAt >= sinceMs;
   return {
     sinceDays,
     steps,
+    signals,
     outcomes,
     failures,
     byCountry: byDim((c) => c.country),

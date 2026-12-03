@@ -1,3 +1,4 @@
+import type { CheckoutSignals } from "@/lib/checkout-report";
 import { ANSWER_STEPS, PAY_SCREEN_STEP } from "@/lib/onboarding-funnel";
 import type { RealFunnel } from "@/lib/real-funnel";
 import type { SignupStats } from "@/lib/signups";
@@ -22,8 +23,19 @@ export function signupsLine(signups: SignupStats | null, now: Date): string {
   return `${label}: ${signups.day} (30d ${signups.month})${note}`;
 }
 
-export function buildDigestText(input: { now: Date; day: RealFunnel | null; month: RealFunnel | null; signups: SignupStats | null; refs: string | null }): string {
-  const { now, day, month, signups, refs } = input;
+export type DigestCheckouts = { day: CheckoutSignals; month: CheckoutSignals };
+
+/** What happened to the checkouts opened in each window (the /admin Checkout panel's report). */
+const CHECKOUT_LINES: [string, keyof CheckoutSignals][] = [
+  ["Payment form loaded", "formLoaded"],
+  ["Payment form error", "formError"],
+  ["Pay pressed", "payPressed"],
+  ["Payment error or failed", "paymentFailed"],
+  ["Closed without paying", "closedUnpaid"]
+];
+
+export function buildDigestText(input: { now: Date; day: RealFunnel | null; month: RealFunnel | null; checkouts?: DigestCheckouts | null; signups: SignupStats | null; refs: string | null }): string {
+  const { now, day, month, checkouts, signups, refs } = input;
   const line = (label: string, pick: (f: RealFunnel) => number) => `${label}: ${show(day ? pick(day) : undefined)} (30d ${show(month ? pick(month) : undefined)})`;
   const date = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric" }).format(now);
   const ex = month?.excluded;
@@ -37,6 +49,7 @@ export function buildDigestText(input: { now: Date; day: RealFunnel | null; mont
     line("Onboarding done", (f) => f.onboardingComplete),
     line(`· ${PAY_SCREEN_STEP.label}`, (f) => f.steps[PAY_SCREEN_STEP.key]),
     line("Checkout opened", (f) => f.checkouts),
+    ...CHECKOUT_LINES.map(([label, key]) => `· ${label}: ${show(checkouts?.day[key])} (30d ${show(checkouts?.month[key])})`),
     line("Paid $1", (f) => f.paid),
     `Paid by ref: ${refs ?? "n/a"}`,
     ex ? `Excluded (30d): ${ex.founder} founder, ${ex.test_email} test email, ${ex.stripe_test} Stripe test checkouts, ${ex.internalSessions} internal sessions` : "Excluded: n/a"

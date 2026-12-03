@@ -20,7 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // ---- schema facts copied from supabase/*.sql so the mock rejects what Postgres would reject ----
 const sqlDir = path.join(here, "../../supabase");
 const eventList = (() => {
-  const sql = fs.readFileSync(path.join(sqlDir, "2026-11-21-reply-helper.sql"), "utf8"); // the newest migration that defines the event list
+  const sql = fs.readFileSync(path.join(sqlDir, "2026-12-02-onboarding-step-events.sql"), "utf8"); // the newest migration that defines the event list
   const body = sql.slice(sql.indexOf("check (event in ("));
   return [...body.matchAll(/'([a-z_0-9]+)'/g)].map((m) => m[1]);
 })();

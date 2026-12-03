@@ -1,6 +1,8 @@
 import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { describeFiltered } from "@/lib/bot-quality";
 import { computeCheckoutReport, type CheckoutEventRow, type CheckoutReport } from "@/lib/checkout-report";
+import type { DigestCheckouts } from "@/lib/digest";
 import { fetchAllRows, loadInternalUserIds, RESERVATION_COLUMNS, type ReservationRow } from "@/lib/real-funnel";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
@@ -27,8 +29,8 @@ export type CheckoutPanel = CheckoutReport & {
   filteredNote: string | null;
 };
 
-export async function getCheckoutPanel(now = new Date(), includeSuspect = false): Promise<CheckoutPanel> {
-  const supabase = getSupabaseAdmin();
+/** The rows the report reads: the last 30 days of funnel_events, every reservation, the internal accounts. Reads only. */
+async function loadCheckoutRows(supabase: SupabaseClient, now: Date) {
   const since = new Date(now.getTime() - 30 * DAY).toISOString();
   let events: CheckoutEventRow[] | null = null;
   let diagnosticsCaptured = false;
@@ -52,6 +54,26 @@ export async function getCheckoutPanel(now = new Date(), includeSuspect = false)
     reservations = await fetchAllRows<ReservationRow>("reservations", RESERVATION_COLUMNS, supabase, null, "created_at");
   }
 
-  const report = computeCheckoutReport(events, reservations, now, 30, { includeSuspect, internalUserIds: await loadInternalUserIds(supabase) });
+  return { events, reservations, diagnosticsCaptured, qualityCaptured, internalUserIds: await loadInternalUserIds(supabase) };
+}
+
+export async function getCheckoutPanel(now = new Date(), includeSuspect = false): Promise<CheckoutPanel> {
+  const { events, reservations, diagnosticsCaptured, qualityCaptured, internalUserIds } = await loadCheckoutRows(getSupabaseAdmin(), now);
+  const report = computeCheckoutReport(events, reservations, now, 30, { includeSuspect, internalUserIds });
   return { ...report, diagnosticsCaptured, geoCaptured: events.some((e) => Boolean(e.country || e.device)), qualityCaptured, includeSuspect, filteredNote: describeFiltered(report.filteredSessions) };
+}
+
+/**
+ * The digest's lines under "Checkout opened", from the same report and exclusions as the panel above. Null (shown as
+ * n/a) when a read fails, or without the detail column, where Stripe test-mode failures cannot be told apart.
+ */
+export async function loadDigestCheckouts(supabase: SupabaseClient, now = new Date()): Promise<DigestCheckouts | null> {
+  try {
+    const { events, reservations, diagnosticsCaptured, internalUserIds } = await loadCheckoutRows(supabase, now);
+    if (!diagnosticsCaptured) return null;
+    const signals = (days: number) => computeCheckoutReport(events, reservations, now, days, { internalUserIds }).signals;
+    return { day: signals(1), month: signals(30) };
+  } catch {
+    return null;
+  }
 }

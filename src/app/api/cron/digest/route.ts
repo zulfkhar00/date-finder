@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { reservationExclusion } from "@/lib/internal-traffic";
+import { loadDigestCheckouts } from "@/app/admin/_lib/checkout-data";
 import { buildDigestText } from "@/lib/digest";
 import { getRealFunnel } from "@/lib/real-funnel";
 import { getConfirmedSignups } from "@/lib/signups";
@@ -59,13 +60,14 @@ export async function GET(request: Request) {
 
   const since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
   // Each query fails on its own: a dead one shows n/a on its lines and leaves the rest of the digest intact.
-  const [day, month, signups, refs] = await Promise.all([
+  const [day, month, checkouts, signups, refs] = await Promise.all([
     getRealFunnel(supabase, 1, now).catch(() => null),
     getRealFunnel(supabase, 30, now).catch(() => null),
+    loadDigestCheckouts(supabase, now),
     getConfirmedSignups(supabase, now).catch(() => null),
     topPaidRefs(supabase, since).catch(() => null)
   ]);
-  const text = buildDigestText({ now, day, month, signups, refs });
+  const text = buildDigestText({ now, day, month, checkouts, signups, refs });
 
   const sent = await sendOps("traffic", text);
   return NextResponse.json({ sent }, { headers: { "Cache-Control": "no-store" } });
