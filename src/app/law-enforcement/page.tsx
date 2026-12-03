@@ -2,7 +2,7 @@ import Link from "next/link";
 import { DocPage, SUPPORT_EMAIL, docMetadata } from "@/components/doc-page";
 
 export const metadata = docMetadata("/law-enforcement", "Law enforcement protocol", "NoSwipe law enforcement protocol",
-  "How authorities can request information from NoSwipe: valid legal process by email, emergency disclosure, child safety reports to NCMEC, preservation requests and user notice.");
+  "How authorities request information from NoSwipe: legal process by email, emergency disclosure, NCMEC child safety reports, preservation and user notice.");
 
 export default function LawEnforcementPage() {
   return <DocPage heading="Law enforcement protocol.">

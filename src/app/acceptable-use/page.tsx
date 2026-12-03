@@ -2,7 +2,7 @@ import Link from "next/link";
 import { DocPage, SUPPORT_EMAIL, docMetadata } from "@/components/doc-page";
 
 export const metadata = docMetadata("/acceptable-use", "Acceptable use policy", "NoSwipe acceptable use policy",
-  "What you may and may not do with NoSwipe, the AI dating assistant that swipes, chats and schedules dates for you: no trafficking, no commercial sex, no minors, no harassment, no fake identities.");
+  "What you may and may not do with NoSwipe, the AI dating assistant: no minors, no trafficking, no commercial sex, no harassment, no fake identities.");
 
 export default function AcceptableUsePage() {
   return <DocPage heading="Acceptable use policy.">
