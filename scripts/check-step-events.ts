@@ -8,8 +8,9 @@ import { readFileSync } from "node:fs";
 import { clientEventSchema, CLIENT_EVENTS, SERVER_EVENTS } from "../src/lib/attribution";
 import { trackEvent, getFunnelSessionId } from "../src/lib/attribution-client";
 import { resetPresenceForTests } from "../src/lib/client-signals";
+import type { LoginState } from "../src/lib/app/sign-in-code";
 import { ANSWER_STEPS } from "../src/lib/onboarding-funnel";
-import { CODE_ERROR_REASONS, ONBOARDING_ONCE_EVENTS, cleanCodeErrorDetail, codeErrorReason, onboardingDedupeKey, refineCodeError } from "../src/lib/onboarding-events";
+import { CODE_ERROR_REASONS, ONBOARDING_ONCE_EVENTS, cleanCodeErrorDetail, codeErrorReason, onVerifiedCode, onboardingDedupeKey, refineCodeError } from "../src/lib/onboarding-events";
 import { formatRatio, stepFunnel, stepFunnelRows, stepFunnelWindow, STEP_NOTES } from "../src/lib/step-funnel";
 import { buildTrafficModel, emptyCodeSide, periodStats, type TrafficEvent } from "../src/lib/traffic-report";
 import { utcWindowStart } from "../src/lib/bot-quality";
@@ -173,6 +174,32 @@ for (const [event, source] of [["ob_basics_done", flow], ["ob_consent_ok", flow]
 assert.match(flow, /def\.key === "basics"\) trackEvent\("ob_basics_done", \{ oncePerSession: true \}\)/);
 assert.match(account, /trackEvent\("ob_code_resend", \{ oncePerSession: true \}\)/);
 assert.doesNotMatch(account, /trackEvent\("ob_code_error"[^)]*(code|email)\b[^)]*\)\s*;?\s*\n/, "the code and the address are not passed to the event");
+
+// ---------- ob_code_verified is counted from the verify action's answer, not from a rendered component ----------
+// Verifying the code sets the session cookie, so the server answers with the member page and the guest code step is
+// unmounted without ever rendering step "done": an effect on that state never runs. Nothing is rendered here either.
+void (async () => {
+  const calls: string[] = [];
+  const answers: LoginState[] = [
+    { step: "code", email: "a@b.test", error: "That code is invalid or has expired.", reason: "wrong" },
+    { step: "email", error: "Enter a valid email address." },
+    { step: "done", email: "a@b.test" }
+  ];
+  const verify = onVerifiedCode<LoginState>(async () => answers.shift()!, () => calls.push("counted"));
+  assert.equal((await verify({ step: "code" }, new FormData())).step, "code");
+  assert.equal((await verify({ step: "code" }, new FormData())).step, "email");
+  assert.equal(calls.length, 0, "a refused code is not an accepted one");
+  assert.deepEqual(await verify({ step: "code" }, new FormData()), { step: "done", email: "a@b.test" }, "the answer passes through");
+  assert.equal(calls.length, 1, "counted with no component mounted");
+  const dropped = onVerifiedCode<LoginState>(async () => { throw new Error("offline"); }, () => calls.push("counted"));
+  await assert.rejects(dropped({ step: "code" }, new FormData()));
+  assert.equal(calls.length, 1, "a failed request is not an accepted code");
+})();
+assert.match(account, /const verifyAndCount = onVerifiedCode\(verifyCodeInline, \(\) => trackEvent\("ob_code_verified", \{ oncePerSession: true \}\)\)/);
+assert.match(account, /useActionState<LoginState, FormData>\(verifyAndCount,/, "the code form submits through the counting action");
+assert.equal(account.match(/trackEvent\("ob_code_verified"/g)?.length, 1, "and nowhere else, so no effect depends on the unmounted step");
+// Only the code form counts: the emailed link and members never go through it.
+for (const other of [flow, read("../src/app/login/actions.ts"), read("../src/app/auth/callback/route.ts")]) assert.doesNotMatch(other, /ob_code_verified/);
 
 // ---------- The admin funnel ----------
 const NOW = Date.parse("2026-12-02T10:00:00Z");

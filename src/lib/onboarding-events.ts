@@ -28,6 +28,19 @@ export function cleanCodeErrorDetail(value: unknown): { reason?: CodeErrorReason
   return isCodeErrorReason(reason) ? { reason } : {};
 }
 
+/**
+ * Runs `onVerified` when a verify action answers "done", from the action's own answer. It cannot be an effect on
+ * that answer: verifying sets the session cookie, the server replies with the member page, and the guest code step
+ * is unmounted without ever rendering "done". The members, and anyone who used the emailed link, never come here.
+ */
+export function onVerifiedCode<S extends { step: string }>(verify: (prev: S, formData: FormData) => Promise<S>, onVerified: () => void) {
+  return async (prev: S, formData: FormData): Promise<S> => {
+    const next = await verify(prev, formData);
+    if (next.step === "done") onVerified();
+    return next;
+  };
+}
+
 /** One row per session per event (per reason for ob_code_error). */
 export function onboardingDedupeKey(event: OnboardingOnceEvent, sessionId: string, reason?: CodeErrorReason): string {
   return event === "ob_code_error" ? `${event}:${sessionId}:${reason ?? "unknown"}` : `${event}:${sessionId}`;

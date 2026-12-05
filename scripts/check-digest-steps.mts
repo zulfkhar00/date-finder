@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CLIENT_EVENTS, ONBOARDING_STEP_EVENTS } from "../src/lib/attribution.ts";
+import { computeCheckoutReport, type CheckoutEventRow } from "../src/lib/checkout-report.ts";
+import { loadDigestCheckouts } from "../src/app/admin/_lib/checkout-data.ts";
 import { buildDigestText } from "../src/lib/digest.ts";
 import { ANSWER_STEPS, PAY_SCREEN_STEP, STEP_KEYS } from "../src/lib/onboarding-funnel.ts";
 import { computeRealFunnel, type EventRow, type ReservationRow } from "../src/lib/real-funnel.ts";
@@ -70,7 +72,40 @@ const month = computeRealFunnel(events, reservations, 30, new Date(NOW), undefin
 
 // ---- the digest text ----
 const signups = { day: 3, month: 31, captureSince: iso(NOW - 40 * DAY), excludedInternal30d: 0 };
-const text = buildDigestText({ now: new Date(NOW), day, month, signups, refs: "none" });
+// What happened after "Checkout opened": the six synthetic reservations above are the opened checkouts.
+const checkoutEvents: CheckoutEventRow[] = [];
+const sessionOf = (i: number) => `${String(i).padStart(8, "0")}-2222-4222-8222-222222222222`;
+function diag(i: number, event: string, at: number, extra: Partial<CheckoutEventRow> = {}, cs = `cs_live_synthetic${i}`) {
+  checkoutEvents.push({ created_at: iso(at), event, session_id: sessionOf(i), dedupe_key: `${event}:${cs}`, device: "mobile", country: "US", detail: { checkout_id: cs }, ...extra });
+}
+const created = (i: number, at: number) => diag(i, "checkout_created", at);
+// 1 (today): form loaded, pay pressed, card declined (Stripe and the browser both say so), then closed.
+created(1, NOW - HOUR); diag(1, "checkout_form_ready", NOW - HOUR + 1_000); diag(1, "payment_submit", NOW - HOUR + 2_000);
+diag(1, "stripe_payment_failed", NOW - HOUR + 3_000, { dedupe_key: "evt_synthetic1" });
+diag(1, "payment_error", NOW - HOUR + 4_000); diag(1, "checkout_closed", NOW - HOUR + 5_000);
+// 2: paid; the browser also reported a close (the tab was hidden for the bank's page), which is not leaving.
+created(2, NOW - 3 * DAY); diag(2, "checkout_form_ready", NOW - 3 * DAY + 1_000); diag(2, "checkout_closed", NOW - 3 * DAY + 2_000);
+// 3: the form failed to load, then the visitor left.
+created(3, NOW - 4 * DAY); diag(3, "checkout_form_error", NOW - 4 * DAY + 1_000); diag(3, "checkout_closed", NOW - 4 * DAY + 2_000);
+// 4: form loaded, left without pressing pay. 5: only a browser-side payment error. 6: nothing reported.
+created(4, NOW - 5 * DAY); diag(4, "checkout_form_ready", NOW - 5 * DAY + 1_000); diag(4, "checkout_closed", NOW - 5 * DAY + 2_000);
+created(5, NOW - 6 * DAY); diag(5, "checkout_form_ready", NOW - 6 * DAY + 1_000); diag(5, "payment_error", NOW - 6 * DAY + 2_000);
+created(6, NOW - 7 * DAY);
+// Never counted: a bot, our probe browser, a Stripe test checkout, and Stripe test-mode webhook rows.
+diag(7, "checkout_form_error", NOW - HOUR, { device: "bot" }, "cs_live_botbotbot01");
+diag(8, "checkout_form_error", NOW - HOUR, { session_id: "00000000-bbbb-4bbb-8bbb-000000000008" }, "cs_live_probeprobe1");
+diag(9, "checkout_form_error", NOW - HOUR, {}, "cs_test_synthetic999");
+diag(10, "stripe_payment_failed", NOW - HOUR, { session_id: null, dedupe_key: "evt_test", detail: { code: "card_declined", test: true } });
+for (const id of ["cs_live_botbotbot01", "cs_live_probeprobe1", "cs_test_synthetic999"]) {
+  const row = checkoutEvents.find((e) => e.detail?.checkout_id === id)!;
+  checkoutEvents.push({ ...row, event: "checkout_created", dedupe_key: `checkout_created:${id}` });
+}
+const signalsFor = (days: number) => computeCheckoutReport(checkoutEvents, reservations, new Date(NOW), days).signals;
+const checkouts = { day: signalsFor(1), month: signalsFor(30) };
+assert.deepEqual(checkouts.day, { opened: 1, formLoaded: 1, formError: 0, payPressed: 1, paymentFailed: 1, closedUnpaid: 1 });
+assert.deepEqual(checkouts.month, { opened: 6, formLoaded: 4, formError: 1, payPressed: 3, paymentFailed: 2, closedUnpaid: 3 });
+
+const text = buildDigestText({ now: new Date(NOW), day, month, checkouts, signups, refs: "none" });
 if (process.argv.includes("--print")) console.log(text);
 assert.equal(text, [
   "📊 Daily digest, Tue, Dec 1 (last 24h, real traffic only)",
@@ -92,6 +127,11 @@ assert.equal(text, [
   "Onboarding done: 2 (30d 14)",
   "· Pay screen: 3 (30d 15)",
   "Checkout opened: 1 (30d 6)",
+  "· Payment form loaded: 1 (30d 4)",
+  "· Payment form error: 0 (30d 1)",
+  "· Pay pressed: 1 (30d 3)",
+  "· Payment error or failed: 1 (30d 2)",
+  "· Closed without paying: 1 (30d 3)",
   "Paid $1: 0 (30d 1)",
   "Paid by ref: none",
   "Excluded (30d): 0 founder, 0 test email, 0 Stripe test checkouts, 4 internal sessions"
@@ -99,10 +139,43 @@ assert.equal(text, [
 
 // ---- a failed query shows n/a on every step line, never zero ----
 for (const [d, m] of [[null, month], [day, null], [null, null]] as const) {
-  const partial = buildDigestText({ now: new Date(NOW), day: d, month: m, signups, refs: null });
+  const partial = buildDigestText({ now: new Date(NOW), day: d, month: m, checkouts, signups, refs: null });
   for (const step of steps) {
     const value = (f: typeof day | null) => (f ? String(f.steps[step.key]) : "n/a");
     assert.ok(partial.split("\n").includes(`· ${step.label}: ${value(d)} (30d ${value(m)})`), `${step.label} with ${d ? "30d" : "24h"} failed`);
+  }
+}
+
+// ---- the checkout lines: n/a when their query fails, and nothing else changes ----
+const LABELS = ["Payment form loaded", "Payment form error", "Pay pressed", "Payment error or failed", "Closed without paying"];
+const withoutCheckouts = buildDigestText({ now: new Date(NOW), day, month, checkouts: null, signups, refs: "none" }).split("\n");
+for (const label of LABELS) assert.ok(withoutCheckouts.includes(`· ${label}: n/a (30d n/a)`), `${label} when the query failed`);
+assert.deepEqual(withoutCheckouts.filter((l) => !l.includes("n/a")), text.split("\n").filter((l) => !LABELS.some((label) => l.startsWith(`· ${label}:`))));
+
+// The loader: reads only, answers null on a failed read, and null (never zeros) before the detail column exists.
+function fakeSupabase(fail: (table: string, columns: string) => string | null, rows: Record<string, unknown[]>) {
+  return { from(table: string) {
+    let columns = "";
+    const query: Record<string, unknown> = {
+      select(c: string) { columns = c; return query; },
+      order: () => query, gte: () => query, eq: () => query,
+      range: async () => { const code = fail(table, columns); return code ? { data: null, error: { code } } : { data: rows[table] ?? [], error: null }; }
+    };
+    return query; // no insert / update / delete / rpc: a write would throw
+  } } as never;
+}
+const tables = { funnel_events: checkoutEvents, reservations, profiles: [] };
+const quiet = console.error;
+async function checkLoader() {
+  console.error = () => undefined;
+  try {
+    assert.deepEqual(await loadDigestCheckouts(fakeSupabase(() => null, tables), new Date(NOW)), checkouts);
+    for (const broken of ["funnel_events", "reservations", "profiles"]) {
+      assert.equal(await loadDigestCheckouts(fakeSupabase((t) => (t === broken ? "57014" : null), tables), new Date(NOW)), null, `${broken} unreadable`);
+    }
+    assert.equal(await loadDigestCheckouts(fakeSupabase((t, c) => (t === "funnel_events" && c.includes("detail") ? "42703" : null), tables), new Date(NOW)), null, "no detail column: Stripe test rows could not be told apart");
+  } finally {
+    console.error = quiet;
   }
 }
 
@@ -119,4 +192,4 @@ for (const [funnel, days] of [[day, 1], [month, 30]] as const) {
   assert.equal(totals.step3, funnel.steps.step3, `channel table signed in, ${days}d`);
 }
 
-console.log("check-digest-steps: ok");
+void checkLoader().then(() => console.log("check-digest-steps: ok"));
