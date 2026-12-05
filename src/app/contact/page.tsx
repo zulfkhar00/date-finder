@@ -3,7 +3,7 @@ import { DocPage, SUPPORT_EMAIL, docMetadata } from "@/components/doc-page";
 import { businessIdentity } from "@/lib/business";
 
 export const metadata = docMetadata("/contact", "Contact", "Contact NoSwipe",
-  "Contact NoSwipe support by email for account help, refunds and privacy requests, or use the report form for safety reports. We reply within 2 business days; safety reports are acknowledged within 24 hours.");
+  "Email NoSwipe support about accounts, refunds or privacy, or use the report form for safety. Replies in 2 business days; safety reports within 24 hours.");
 
 export default function ContactPage() {
   const business = businessIdentity();

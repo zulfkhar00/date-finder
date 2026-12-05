@@ -3,7 +3,7 @@ import { DocPage, docMetadata } from "@/components/doc-page";
 import { ReportForm } from "./report-form";
 
 export const metadata = docMetadata("/report", "Report a violation", "Report a violation to NoSwipe",
-  "Report a profile, message or photo that breaks the NoSwipe acceptable use policy: minor safety, trafficking, non-consensual images, threats, harassment, fraud or impersonation. Anonymous reports welcome.");
+  "Report a profile, message or photo that breaks NoSwipe rules: minor safety, trafficking, intimate images, threats, fraud or impersonation. Anonymous is fine.");
 
 export default function ReportPage() {
   return <DocPage heading="Report a violation.">
