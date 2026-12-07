@@ -294,7 +294,7 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
             <CountryBlocked />
            ) : def.key === "pay" ? (
             <>
-              <div className="app-card"><Lock size={22} aria-hidden /><p style={{ marginTop: 8, fontWeight: 700 }}>Your profile is saved.</p><p className="app-sub">One quick, secure checkout turns it on. You see the exact price and what it covers before you pay anything.</p></div>
+              <div className="app-card"><Lock size={22} aria-hidden /><p style={{ marginTop: 8, fontWeight: 700 }}>Your profile is saved.</p><p className="app-sub">Next is a one-time early-access payment, handled by Stripe. You see the exact price and what it covers before you pay anything.</p></div>
             </>
            ) : def.key === "basics" ? (
             <div style={{ display: "grid", gap: 22 }}>

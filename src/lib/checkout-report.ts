@@ -6,7 +6,7 @@
 // Stripe test-mode reservations (and every funnel session tied to them), probe sessions
 // (00000000-...), bot devices, and webhook rows from Stripe test mode (detail.test).
 
-import { checkoutIdFromKey, failureLabel, type CheckoutDetail } from "@/lib/checkout-events";
+import { CHECKOUT_CLIENT_EVENTS_SINCE, checkoutIdFromKey, failureLabel, type CheckoutDetail } from "@/lib/checkout-events";
 import { counts as qualityCounts, sessionQualities, summariseFiltered, type FilteredSessions, type QualityEvent } from "@/lib/bot-quality";
 import { internalSessionIds, splitReservations, type ReservationRow } from "@/lib/real-funnel";
 
@@ -30,7 +30,9 @@ export type CheckoutDimRow = { key: string; opened: number; ready: number; submi
 export type CheckoutOutcomes = { paid: number; failed: number; expired: number; left: number; open: number };
 
 /** Checkouts opened in the window by what was seen on them; one checkout can be in several. The daily digest's lines. */
-export type CheckoutSignals = { opened: number; formLoaded: number; formError: number; payPressed: number; paymentFailed: number; closedUnpaid: number };
+export type CheckoutSignals = { opened: number; formLoaded: number; formError: number; payPressed: number; paymentFailed: number; closedUnpaid: number;
+  /** Opened before the browser reported anything (CHECKOUT_CLIENT_EVENTS_SINCE): "form loaded" and "closed" cannot be known for these. */
+  beforeTracking: number };
 
 export type CheckoutReport = {
   sinceDays: number;
@@ -212,7 +214,8 @@ export function computeCheckoutReport(events: CheckoutEventRow[], reservationRow
     payPressed: count((c) => c.submitted),
     paymentFailed: count((c) => c.failures.some((f) => f.source === "stripe" || f.reason.startsWith("browser:"))),
     // A close report from a checkout that went on to pay is the tab being hidden (the bank's page), not leaving.
-    closedUnpaid: count((c) => c.closed && !c.paid)
+    closedUnpaid: count((c) => c.closed && !c.paid),
+    beforeTracking: count((c) => (c.createdAt ?? c.firstAt) < Date.parse(CHECKOUT_CLIENT_EVENTS_SINCE))
   };
 
   excluded.suspect = suspectIds.size;
