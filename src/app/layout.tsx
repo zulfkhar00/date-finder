@@ -6,7 +6,7 @@ import "./globals.css";
 import "./app.css";
 
 const title = "NoSwipe — AI that swipes, chats and books your dates";
-const description = "Stop swiping. NoSwipe is AI dating automation for Tinder, Hinge and Bumble: it swipes on people who fit, chats in your voice and books the date. You just show up.";
+const description = "Stop swiping. NoSwipe is AI dating automation for Tinder, Hinge and Bumble: it swipes on people who fit, chats in your voice and books the date.";
 
 const keywords = [
   "ai dating assistant", "dating app automation", "ai dating app automation", "ai that swipes for you", "auto swipe app",
