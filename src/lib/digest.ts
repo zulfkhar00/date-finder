@@ -48,12 +48,11 @@ export function buildDigestText(input: { now: Date; day: RealFunnel | null; mont
     ...ANSWER_STEPS.map((step) => line(`· ${step.label}`, (f) => f.steps[step.key])),
     line("Onboarding done", (f) => f.onboardingComplete),
     line(`· ${PAY_SCREEN_STEP.label}`, (f) => f.steps[PAY_SCREEN_STEP.key]),
-    // Visitors outside PAID_COUNTRIES get "not available in your country" on the pay screen, never a checkout button.
-    line(`· ${PAY_SCREEN_STEP.label}, their country can't pay`, (f) => f.payScreenBlocked),
+    line(`· ${PAY_SCREEN_STEP.label}, country notice and no recorded checkout`, (f) => f.payScreenBlocked),
     line("Checkout opened", (f) => f.checkouts),
     ...CHECKOUT_LINES.map(([label, key]) => `· ${label}: ${show(checkouts?.day[key])} (30d ${show(checkouts?.month[key])})`),
-    // Until the 30-day window is past the day the browser started reporting, some opened checkouts cannot show "form loaded".
-    ...(checkouts && checkouts.month.beforeTracking > 0 ? [`· Opened before these lines were tracked (Nov 20): ${checkouts.day.beforeTracking} (30d ${checkouts.month.beforeTracking})`] : []),
+    // Browser signals were unavailable on these sessions. Successful payment can still imply a loaded form.
+    ...(checkouts && checkouts.month.beforeTracking > 0 ? [`· Opened before browser tracking (Nov 20): ${checkouts.day.beforeTracking} (30d ${checkouts.month.beforeTracking})`] : []),
     line("Paid $1", (f) => f.paid),
     `Paid by ref: ${refs ?? "n/a"}`,
     ex ? `Excluded (30d): ${ex.founder} founder, ${ex.test_email} test email, ${ex.stripe_test} Stripe test checkouts, ${ex.internalSessions} internal sessions` : "Excluded: n/a"

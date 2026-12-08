@@ -42,7 +42,7 @@ export type RealFunnel = {
   reserveStarts: number;
   /** Sessions that reached each screen between opened and checkout (src/lib/onboarding-funnel.ts). */
   steps: Record<StepKey, number>;
-  /** Of steps.payScreen: sessions shown "not available in your country" there instead of a checkout button (checkout_blocked_country). */
+  /** Of steps.payScreen: sessions with a country notice and no checkout-created event in the window. */
   payScreenBlocked: number;
   onboardingComplete: number;
   checkouts: number;
@@ -192,14 +192,15 @@ export function computeRealFunnel(allEvents: EventRow[], allReservations: Reserv
 
   const qualities = sessionQualities(allEvents.filter((e) => !(e.session_id && internalSessions.has(e.session_id))), now.getTime());
   const sessions = new Map<string, { variant: string; campaign: string; pageView: boolean; getStarted: boolean; started: boolean; done: boolean; steps: Set<StepKey> }>();
-  // Sessions shown the country notice instead of a checkout button (one of the pay screen's two outcomes).
-  const blockedSessions = new Set<string>();
+  // The country notice can also be emitted elsewhere. Checkout creation supersedes it.
+  const countryNoticeSessions = new Set<string>();
+  const checkoutSessions = new Set<string>();
   const daily = new Map<string, { pageViews: number; visitors: Set<string> }>();
   for (const e of events) {
     if (!e.session_id || internalSessions.has(e.session_id)) continue;
     if (!qualityCounts(qualities.get(e.session_id)?.quality, { includeSuspect })) continue;
-    // The country gate is a diagnostic, but it also says why a pay screen could not lead to a checkout.
-    if (e.event === "checkout_blocked_country") blockedSessions.add(e.session_id);
+    if (e.event === "checkout_blocked_country") countryNoticeSessions.add(e.session_id);
+    if (e.event === "checkout_created") checkoutSessions.add(e.session_id);
     if (e.event === "checkout_created" || e.event === "paid" || CHECKOUT_DIAGNOSTIC_EVENTS.has(e.event)) continue; // server events: reservations are the source of truth; diagnostics only feed the Checkout panel
     let s = sessions.get(e.session_id);
     if (!s) { s = { variant: e.variant ?? "premium", campaign: e.utm_campaign ?? "(none)", pageView: false, getStarted: false, started: false, done: false, steps: new Set() }; sessions.set(e.session_id, s); }
@@ -226,7 +227,7 @@ export function computeRealFunnel(allEvents: EventRow[], allReservations: Reserv
   let visitors = 0, getStarted = 0, reserveStarts = 0, onboardingComplete = 0, payScreenBlocked = 0;
   const steps = perStep(() => 0);
   for (const [id, s] of sessions) {
-    if (s.steps.has(PAY_SCREEN_STEP.key) && blockedSessions.has(id)) payScreenBlocked += 1;
+    if (s.steps.has(PAY_SCREEN_STEP.key) && countryNoticeSessions.has(id) && !checkoutSessions.has(id)) payScreenBlocked += 1;
     const r = rowFor(s.variant, s.campaign);
     if (s.pageView) { visitors += 1; r.visitors += 1; }
     if (s.getStarted) getStarted += 1;

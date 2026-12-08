@@ -72,6 +72,16 @@ const reservations = [reservation(1, NOW - HOUR, "pending"), ...Array.from({ len
 const internalUserIds = new Set([FLAGGED]);
 const day = computeRealFunnel(events, reservations, 1, new Date(NOW), undefined, { internalUserIds });
 const month = computeRealFunnel(events, reservations, 30, new Date(NOW), undefined, { internalUserIds });
+// A country notice can precede a later successful checkout in the same browser session.
+const returningVisit: EventRow[] = [
+  { ...events[0], session_id: "returning-visit", event: "checkout_blocked_country", created_at: iso(NOW - 4 * HOUR) },
+  { ...events[0], session_id: "returning-visit", event: "ob_pay", created_at: iso(NOW - 3 * HOUR) },
+  { ...events[0], session_id: "returning-visit", event: "checkout_created", created_at: iso(NOW - 2 * HOUR) },
+];
+const returningFunnel = computeRealFunnel(returningVisit, [], 1, new Date(NOW));
+assert.equal(returningFunnel.steps.payScreen, 1);
+assert.equal(returningFunnel.payScreenBlocked, 0);
+
 
 // ---- the digest text ----
 const signups = { day: 3, month: 31, captureSince: iso(NOW - 40 * DAY), excludedInternal30d: 0 };
@@ -129,7 +139,7 @@ assert.equal(text, [
   "· Consent accepted: 2 (30d 14)",
   "Onboarding done: 2 (30d 14)",
   "· Pay screen: 3 (30d 15)",
-  "· Pay screen, their country can't pay: 1 (30d 1)",
+  "· Pay screen, country notice and no recorded checkout: 1 (30d 1)",
   "Checkout opened: 1 (30d 6)",
   "· Payment form loaded: 1 (30d 4)",
   "· Payment form error: 0 (30d 1)",
@@ -150,7 +160,7 @@ assert.equal(text, [
   assert.equal(withEarly.month.formLoaded, 4, "an untracked checkout is not a loaded form");
   assert.equal(withEarly.month.beforeTracking, 1);
   const lines = buildDigestText({ now: new Date(NOW), day, month, checkouts: withEarly, signups, refs: "none" }).split("\n");
-  const at = lines.indexOf("· Opened before these lines were tracked (Nov 20): 0 (30d 1)");
+  const at = lines.indexOf("· Opened before browser tracking (Nov 20): 0 (30d 1)");
   assert.ok(at > lines.indexOf("· Closed without paying: 1 (30d 3)") && at < lines.indexOf("Paid $1: 0 (30d 1)"), "untracked line sits under the checkout lines");
 }
 
