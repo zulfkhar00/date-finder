@@ -16,6 +16,11 @@ export const STRIPE_SERVER_EVENTS = ["stripe_payment_failed", "stripe_session_ex
  * the list and flagged the reservation for a human (never an automatic refund). Neither counts as funnel progress.
  */
 export const COUNTRY_GATE_EVENTS = ["checkout_blocked_country", "paid_country_review"] as const;
+/**
+ * When the browser started sending CHECKOUT_CLIENT_EVENTS (PR #98 merged 2026-11-20 16:03 UTC; the first one arrived 22 Nov).
+ * A checkout opened before this can never show "form loaded" or "closed", whatever really happened on it.
+ */
+export const CHECKOUT_CLIENT_EVENTS_SINCE = "2026-11-20T16:03:52Z";
 export type CheckoutClientEvent = (typeof CHECKOUT_CLIENT_EVENTS)[number];
 export type StripeServerEvent = (typeof STRIPE_SERVER_EVENTS)[number];
 

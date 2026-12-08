@@ -50,7 +50,10 @@ for (const group of GROUPS) {
   for (let i = 0; i < group.older; i += 1) visit(names, NOW - (2 + (i % 27)) * DAY);
 }
 // A member coming back to the pay screen: counts as opened and pay screen, never as the guest-only steps.
-visit(["reserve_start", "ob_pay"], NOW - 2 * HOUR);
+// Their country is outside PAID_COUNTRIES, so the pay screen showed the country notice instead of a checkout button.
+visit(["reserve_start", "ob_pay", "checkout_blocked_country"], NOW - 2 * HOUR);
+// The notice on the first screen, in a visit that never reached the pay screen: not a pay screen that could not pay.
+visit(["checkout_blocked_country"], NOW - 3 * HOUR, {}, "visit-1");
 // None of these may count: a founder signed in, an account flagged internal, our probe browser, a bot, a Stripe test checkout.
 const FLAGGED = "44444444-4444-4444-8444-444444444444";
 visit(NEW_GUEST, NOW - HOUR, { account_internal: true });
@@ -69,6 +72,16 @@ const reservations = [reservation(1, NOW - HOUR, "pending"), ...Array.from({ len
 const internalUserIds = new Set([FLAGGED]);
 const day = computeRealFunnel(events, reservations, 1, new Date(NOW), undefined, { internalUserIds });
 const month = computeRealFunnel(events, reservations, 30, new Date(NOW), undefined, { internalUserIds });
+// A country notice can precede a later successful checkout in the same browser session.
+const returningVisit: EventRow[] = [
+  { ...events[0], session_id: "returning-visit", event: "checkout_blocked_country", created_at: iso(NOW - 4 * HOUR) },
+  { ...events[0], session_id: "returning-visit", event: "ob_pay", created_at: iso(NOW - 3 * HOUR) },
+  { ...events[0], session_id: "returning-visit", event: "checkout_created", created_at: iso(NOW - 2 * HOUR) },
+];
+const returningFunnel = computeRealFunnel(returningVisit, [], 1, new Date(NOW));
+assert.equal(returningFunnel.steps.payScreen, 1);
+assert.equal(returningFunnel.payScreenBlocked, 0);
+
 
 // ---- the digest text ----
 const signups = { day: 3, month: 31, captureSince: iso(NOW - 40 * DAY), excludedInternal30d: 0 };
@@ -102,8 +115,8 @@ for (const id of ["cs_live_botbotbot01", "cs_live_probeprobe1", "cs_test_synthet
 }
 const signalsFor = (days: number) => computeCheckoutReport(checkoutEvents, reservations, new Date(NOW), days).signals;
 const checkouts = { day: signalsFor(1), month: signalsFor(30) };
-assert.deepEqual(checkouts.day, { opened: 1, formLoaded: 1, formError: 0, payPressed: 1, paymentFailed: 1, closedUnpaid: 1 });
-assert.deepEqual(checkouts.month, { opened: 6, formLoaded: 4, formError: 1, payPressed: 3, paymentFailed: 2, closedUnpaid: 3 });
+assert.deepEqual(checkouts.day, { opened: 1, formLoaded: 1, formError: 0, payPressed: 1, paymentFailed: 1, closedUnpaid: 1, beforeTracking: 0 });
+assert.deepEqual(checkouts.month, { opened: 6, formLoaded: 4, formError: 1, payPressed: 3, paymentFailed: 2, closedUnpaid: 3, beforeTracking: 0 });
 
 const text = buildDigestText({ now: new Date(NOW), day, month, checkouts, signups, refs: "none" });
 if (process.argv.includes("--print")) console.log(text);
@@ -126,6 +139,7 @@ assert.equal(text, [
   "· Consent accepted: 2 (30d 14)",
   "Onboarding done: 2 (30d 14)",
   "· Pay screen: 3 (30d 15)",
+  "· Pay screen, country notice and no recorded checkout: 1 (30d 1)",
   "Checkout opened: 1 (30d 6)",
   "· Payment form loaded: 1 (30d 4)",
   "· Payment form error: 0 (30d 1)",
@@ -136,6 +150,19 @@ assert.equal(text, [
   "Paid by ref: none",
   "Excluded (30d): 0 founder, 0 test email, 0 Stripe test checkouts, 4 internal sessions"
 ].join("\n"));
+
+// ---- checkouts opened before the browser reported anything: said, not counted as "form never loaded" ----
+{
+  const early = { ...reservation(7, Date.parse("2026-11-19T12:00:00Z"), "expired") };
+  const signals = (days: number) => computeCheckoutReport(checkoutEvents, [...reservations, early], new Date(NOW), days).signals;
+  const withEarly = { day: signals(1), month: signals(30) };
+  assert.equal(withEarly.month.opened, 7);
+  assert.equal(withEarly.month.formLoaded, 4, "an untracked checkout is not a loaded form");
+  assert.equal(withEarly.month.beforeTracking, 1);
+  const lines = buildDigestText({ now: new Date(NOW), day, month, checkouts: withEarly, signups, refs: "none" }).split("\n");
+  const at = lines.indexOf("· Opened before browser tracking (Nov 20): 0 (30d 1)");
+  assert.ok(at > lines.indexOf("· Closed without paying: 1 (30d 3)") && at < lines.indexOf("Paid $1: 0 (30d 1)"), "untracked line sits under the checkout lines");
+}
 
 // ---- a failed query shows n/a on every step line, never zero ----
 for (const [d, m] of [[null, month], [day, null], [null, null]] as const) {
