@@ -51,7 +51,7 @@ for (const group of GROUPS) {
 }
 // A member coming back to the pay screen: counts as opened and pay screen, never as the guest-only steps.
 // Their country is outside PAID_COUNTRIES, so the pay screen showed the country notice instead of a checkout button.
-visit(["reserve_start", "ob_pay", "checkout_blocked_country"], NOW - 2 * HOUR);
+visit(["reserve_start", "ob_pay", "checkout_blocked_country"], NOW - 2 * HOUR, { country: "BR" });
 // The notice on the first screen, in a visit that never reached the pay screen: not a pay screen that could not pay.
 visit(["checkout_blocked_country"], NOW - 3 * HOUR, {}, "visit-1");
 // None of these may count: a founder signed in, an account flagged internal, our probe browser, a bot, a Stripe test checkout.
@@ -81,6 +81,42 @@ const returningVisit: EventRow[] = [
 const returningFunnel = computeRealFunnel(returningVisit, [], 1, new Date(NOW));
 assert.equal(returningFunnel.steps.payScreen, 1);
 assert.equal(returningFunnel.payScreenBlocked, 0);
+assert.deepEqual(returningFunnel.payScreenBlockedCountries, {});
+
+// ---- which countries the blocked pay screens are in ----
+{
+  const rows: EventRow[] = [];
+  let k = 0;
+  const blocked = (country: string | null, at: number, times: number) => {
+    for (let i = 0; i < times; i += 1) {
+      for (const event of ["reserve_start", "ob_pay", "checkout_blocked_country"]) rows.push({ ...events[0], session_id: `blocked-${k}`, event, country, created_at: iso(at) });
+      k += 1;
+    }
+  };
+  const recent = NOW - 2 * HOUR, older = NOW - 5 * DAY;
+  blocked("BR", recent, 2); blocked("BR", older, 7);
+  blocked("IN", older, 5);
+  blocked("NG", older, 3);
+  blocked(null, recent, 1); blocked("XX", older, 1); // both unknown
+  blocked("de", older, 2);
+  blocked("FR", older, 1); blocked("PL", older, 1); blocked("ZA", older, 1);
+  // The notice row has no country but another event of the visit does.
+  for (const [event, country] of [["reserve_start", "KE"], ["ob_pay", "KE"], ["checkout_blocked_country", null]] as const) rows.push({ ...events[0], session_id: "country-from-visit", event, country, created_at: iso(recent) });
+  // Not blocked, so no country is listed: never reached the pay screen, or a checkout was created.
+  rows.push({ ...events[0], session_id: "no-pay-screen", event: "checkout_blocked_country", country: "JP", created_at: iso(recent) });
+  for (const event of ["ob_pay", "checkout_blocked_country", "checkout_created"]) rows.push({ ...events[0], session_id: "got-checkout", event, country: "JP", created_at: iso(recent) });
+  const d = computeRealFunnel(rows, [], 1, new Date(NOW));
+  const m = computeRealFunnel(rows, [], 30, new Date(NOW));
+  assert.deepEqual(d.payScreenBlockedCountries, { BR: 2, KE: 1, "??": 1 });
+  assert.deepEqual(m.payScreenBlockedCountries, { BR: 9, IN: 5, NG: 3, "??": 2, DE: 2, FR: 1, KE: 1, PL: 1, ZA: 1 });
+  for (const f of [d, m]) assert.equal(Object.values(f.payScreenBlockedCountries).reduce((a, b) => a + b, 0), f.payScreenBlocked);
+  const lines = buildDigestText({ now: new Date(NOW), day: d, month: m, signups: null, refs: null }).split("\n");
+  const at = lines.indexOf("· Pay screen, country notice and no recorded checkout: 4 (30d 25)");
+  assert.ok(at >= 0);
+  assert.equal(lines[at + 1], "· Blocked countries (30d): BR 9, IN 5, NG 3, ?? 2, DE 2, other 4");
+  // Nothing blocked, or the 30d query failed: no line at all.
+  for (const month of [returningFunnel, null]) assert.ok(!buildDigestText({ now: new Date(NOW), day: d, month, signups: null, refs: null }).includes("Blocked countries"));
+}
 
 
 // ---- the digest text ----
@@ -140,6 +176,7 @@ assert.equal(text, [
   "Onboarding done: 2 (30d 14)",
   "· Pay screen: 3 (30d 15)",
   "· Pay screen, country notice and no recorded checkout: 1 (30d 1)",
+  "· Blocked countries (30d): BR 1",
   "Checkout opened: 1 (30d 6)",
   "· Payment form loaded: 1 (30d 4)",
   "· Payment form error: 0 (30d 1)",

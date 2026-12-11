@@ -44,6 +44,8 @@ export type RealFunnel = {
   steps: Record<StepKey, number>;
   /** Of steps.payScreen: sessions with a country notice and no checkout-created event in the window. */
   payScreenBlocked: number;
+  /** The payScreenBlocked sessions by country code ("??" = unknown). Sums to payScreenBlocked. */
+  payScreenBlockedCountries: Record<string, number>;
   onboardingComplete: number;
   checkouts: number;
   paid: number;
@@ -194,12 +196,21 @@ export function computeRealFunnel(allEvents: EventRow[], allReservations: Reserv
   const sessions = new Map<string, { variant: string; campaign: string; pageView: boolean; getStarted: boolean; started: boolean; done: boolean; steps: Set<StepKey> }>();
   // The country notice can also be emitted elsewhere. Checkout creation supersedes it.
   const countryNoticeSessions = new Set<string>();
+  // Country the notice was shown in; any other event of the session fills in when the notice row has none.
+  const noticeCountry = new Map<string, string>();
+  const sessionCountry = new Map<string, string>();
   const checkoutSessions = new Set<string>();
   const daily = new Map<string, { pageViews: number; visitors: Set<string> }>();
   for (const e of events) {
     if (!e.session_id || internalSessions.has(e.session_id)) continue;
     if (!qualityCounts(qualities.get(e.session_id)?.quality, { includeSuspect })) continue;
-    if (e.event === "checkout_blocked_country") countryNoticeSessions.add(e.session_id);
+    const country = e.country?.toUpperCase();
+    const knownCountry = country && /^[A-Z]{2}$/.test(country) && country !== "XX" ? country : null; // XX: the geo header's "unknown"
+    if (knownCountry) sessionCountry.set(e.session_id, knownCountry);
+    if (e.event === "checkout_blocked_country") {
+      countryNoticeSessions.add(e.session_id);
+      if (knownCountry) noticeCountry.set(e.session_id, knownCountry);
+    }
     if (e.event === "checkout_created") checkoutSessions.add(e.session_id);
     if (e.event === "checkout_created" || e.event === "paid" || CHECKOUT_DIAGNOSTIC_EVENTS.has(e.event)) continue; // server events: reservations are the source of truth; diagnostics only feed the Checkout panel
     let s = sessions.get(e.session_id);
@@ -226,8 +237,13 @@ export function computeRealFunnel(allEvents: EventRow[], allReservations: Reserv
   };
   let visitors = 0, getStarted = 0, reserveStarts = 0, onboardingComplete = 0, payScreenBlocked = 0;
   const steps = perStep(() => 0);
+  const payScreenBlockedCountries: Record<string, number> = {};
   for (const [id, s] of sessions) {
-    if (s.steps.has(PAY_SCREEN_STEP.key) && countryNoticeSessions.has(id) && !checkoutSessions.has(id)) payScreenBlocked += 1;
+    if (s.steps.has(PAY_SCREEN_STEP.key) && countryNoticeSessions.has(id) && !checkoutSessions.has(id)) {
+      payScreenBlocked += 1;
+      const country = noticeCountry.get(id) ?? sessionCountry.get(id) ?? "??";
+      payScreenBlockedCountries[country] = (payScreenBlockedCountries[country] ?? 0) + 1;
+    }
     const r = rowFor(s.variant, s.campaign);
     if (s.pageView) { visitors += 1; r.visitors += 1; }
     if (s.getStarted) getStarted += 1;
@@ -257,7 +273,7 @@ export function computeRealFunnel(allEvents: EventRow[], allReservations: Reserv
   }
 
   return {
-    sinceDays, visitors, getStarted, reserveStarts, steps, payScreenBlocked, onboardingComplete, checkouts, paid,
+    sinceDays, visitors, getStarted, reserveStarts, steps, payScreenBlocked, payScreenBlockedCountries, onboardingComplete, checkouts, paid,
     rows: [...rows.values()].filter((r) => r.visitors + r.reserve_starts + r.checkouts + r.paid > 0),
     daily: series, excluded,
     qualityFiltered: summariseFiltered(qualities, { includeSuspect }, inRangeMs),
