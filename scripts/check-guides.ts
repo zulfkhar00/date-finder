@@ -54,8 +54,8 @@ assert.ok(!sitemapUrls.some((url) => /\/(try|reserve)$/.test(url)), "the removed
 assert.ok(sitemapUrls.includes("https://www.noswipe.app/demo"), "the demo is in the sitemap");
 assert.deepEqual(expandedGuides.map((guide) => guide.slug), expectedSlugs);
 assert.equal(new Set(guideSlugs).size, guides.length, "guide routes must be unique");
-assert.equal(guides.length, 32, "four original guides, nine expansions and nineteen SEO guides");
-assert.equal(seoGuides.length, 19);
+assert.equal(guides.length, 36, "four original guides, nine expansions and twenty-three SEO guides");
+assert.equal(seoGuides.length, 23);
 assert.equal(getGuide("not-a-guide"), undefined);
 
 for (const guide of guides) {
@@ -110,8 +110,8 @@ for (const guide of seoGuides) {
     if (section.example) assert.equal(section.example.label, "Example", `${guide.slug}: examples are labelled`);
   }
 }
-assert.equal(seoTitles.size, 19);
-assert.equal(seoDescriptions.size, 19);
+assert.equal(seoTitles.size, 23);
+assert.equal(seoDescriptions.size, 23);
 
 const metaTitles = new Set<string>();
 const queries = new Set<string>();

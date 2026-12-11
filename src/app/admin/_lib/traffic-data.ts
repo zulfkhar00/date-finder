@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRows, loadInternalUserIds, RESERVATION_COLUMNS, type ReservationRow } from "@/lib/real-funnel";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import type { SignupProfile } from "@/lib/signup-sources";
 import type { TrafficEvent } from "@/lib/traffic-report";
 
 // Reads funnel_events (with the traffic columns when the migration is applied) and reservations.
@@ -96,6 +97,27 @@ async function loadFirstTouch(supabase: SupabaseClient): Promise<Map<string, str
     }
   } catch {
     console.error("Admin traffic query failed", "reservations first touch", "exception");
+  }
+  return out;
+}
+
+/** Best effort, last 30 days: accounts with their first touch. null = the first-touch columns are not applied yet. Never blanks the page. */
+export async function loadSignupProfiles(sinceMs: number): Promise<SignupProfile[] | null> {
+  const out: SignupProfile[] = [];
+  try {
+    const supabase = getSupabaseAdmin();
+    for (let from = 0; from < MAX_ROWS; from += PAGE) {
+      const { data, error } = await supabase.from("profiles").select("created_at, internal, first_touch_source, first_touch_landing").gte("created_at", new Date(sinceMs).toISOString()).order("created_at", { ascending: true }).order("user_id", { ascending: true }).range(from, from + PAGE - 1);
+      if (error) {
+        if (!undefinedColumn(error)) console.error("Admin traffic query failed", "profiles first touch", error.code ?? "unknown");
+        return null;
+      }
+      out.push(...((data ?? []) as SignupProfile[]));
+      if (!data || data.length < PAGE) break;
+    }
+  } catch {
+    console.error("Admin traffic query failed", "profiles first touch", "exception");
+    return null;
   }
   return out;
 }

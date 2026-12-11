@@ -104,6 +104,34 @@ export const guideSeo: Record<string, GuideSeo> = {
     description: "When should you ask a girl out on a dating app? Look for mutual engagement, make a specific low-pressure invite and handle yes, no or silence well.",
     intro: "When should you ask a girl out on a dating app? There is no magic number of messages. The better signal is whether the exchange is mutual, specific enough to support a plan and comfortable enough that a direct invitation feels like the next step rather than a sudden demand."
   },
+  "chatgpt-dating-profile-bio": {
+    query: "can chatgpt write my dating profile bio",
+    metaTitle: "Can ChatGPT Write Your Dating Bio?",
+    h1: "Can ChatGPT write your dating profile bio?",
+    description: "Can ChatGPT write your dating bio? It can draft one if you give it real details. What to feed it, what to cut and what it cannot know.",
+    intro: "Can ChatGPT write your dating profile bio? It can write one in seconds, and most of them sound like the same man. The tool is fine. What you give it, and what you delete afterwards, decides whether the bio sounds like anyone."
+  },
+  "ai-generated-photos-dating-profile": {
+    query: "are ai generated photos ok on a dating profile",
+    metaTitle: "Can You Use AI Photos on a Dating Profile?",
+    h1: "Are AI-generated photos OK on a dating profile?",
+    description: "Are AI-generated or AI-edited photos OK on a dating profile? Why made-up photos backfire, which edits are harmless and what to do instead.",
+    intro: "Are AI-generated photos OK on a dating profile? Nothing stops you from uploading one, and it is the fastest way to ruin a good match at the door. The useful question is which kind of AI photo you mean, because they are not the same thing."
+  },
+  "ai-dating-assistant-privacy-safe": {
+    query: "is it safe to give an ai dating assistant my photos",
+    metaTitle: "Is an AI Dating Assistant Safe for Your Photos?",
+    h1: "Is it safe to give an AI dating assistant your photos and chats?",
+    description: "Is it safe to give an AI dating assistant your photos and chats? Five questions to ask first, and how NoSwipe stores and uses them.",
+    intro: "Is it safe to give an AI dating assistant your photos and chats? That is a lot to hand to a tool you found last week. Whether it is safe depends on a handful of questions, and any decent service should answer all of them without being pushed."
+  },
+  "ai-dating-assistant-vs-chatgpt": {
+    query: "ai dating assistant vs chatgpt",
+    metaTitle: "AI Dating Assistant vs ChatGPT: Which to Use",
+    h1: "AI dating assistant or just ChatGPT?",
+    description: "Do you need an AI dating assistant or is ChatGPT enough? What a general chatbot does well, where it runs out and who a service suits.",
+    intro: "Do you need an AI dating assistant, or is ChatGPT enough? For a lot of people a general chatbot is enough, and it costs nothing. The case for a dedicated service is narrower than its marketing makes it sound."
+  },
   "do-ai-dating-assistants-work": {
     query: "do ai dating assistants work",
     metaTitle: "Do AI Dating Assistants Actually Work?",

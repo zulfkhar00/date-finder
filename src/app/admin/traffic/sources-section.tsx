@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { DIRECT_CHANNEL, NOT_CAPTURED_CHANNEL, conversion, type DimRow, type PeriodStats, type RangeKey } from "@/lib/traffic-report";
 import { formatInt } from "../_lib/format";
+import type { SignupRow, SignupSources } from "@/lib/signup-sources";
 import type { SourceWindow } from "./data";
 import styles from "../admin.module.css";
 
 const WINDOWS: Record<SourceWindow, string> = { "7d": "7 days", "30d": "30 days" };
 
-export type SourcesData = { window: SourceWindow; stats: PeriodStats; inAppColumn: boolean; hasFirstTouch: boolean };
+export type SourcesData = { window: SourceWindow; stats: PeriodStats; inAppColumn: boolean; hasFirstTouch: boolean; signups: SignupSources | null };
 
 /** Share with one decimal under 10 %, none above; "—" with nothing to divide. */
 function pct(numerator: number, denominator: number): string {
@@ -56,6 +57,22 @@ function StepTable({ dimension, rows, limit = 10 }: { dimension: string; rows: D
         </tbody>
       </table>
       {rows.length > shown.length ? <p className={styles.sub}>+ {rows.length - shown.length} more not shown.</p> : null}
+    </div>
+  );
+}
+
+function SignupTable({ dimension, rows, total }: { dimension: string; rows: SignupRow[]; total: number }) {
+  if (rows.length === 0) return <div className={styles.empty}>No signups in this window yet.</div>;
+  return (
+    <div className={styles.tableWrap}>
+      <table className={styles.table}>
+        <thead><tr><th>{dimension}</th><th className={styles.num}>Signups</th><th className={styles.num}>Share</th></tr></thead>
+        <tbody>
+          {rows.slice(0, 12).map((r) => (
+            <tr key={r.key}><td className={styles.cellKey}>{r.key}</td><td className={styles.num}>{formatInt(r.signups)}</td><td className={styles.num}>{pct(r.signups, total)}</td></tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -147,6 +164,23 @@ export function SourcesSection({ data, range, includeSuspect = false }: { data: 
           <StepTable dimension="Country" rows={c.countries} limit={8} />
         </div>
       </div>
+
+      {data.signups ? (
+        <>
+          <h3 className={styles.subHead}>Signups by first touch ({WINDOWS[window]})</h3>
+          <p className={`${styles.sub} ${styles.noteTight}`}>
+            Accounts created in the window, by the source and landing page that first brought the browser (90-day cookie). Internal and test accounts are excluded.
+            {" "}{formatInt(data.signups.total)} signups, {formatInt(data.signups.ai)} from AI assistants (ChatGPT, Perplexity, Claude, Gemini, Copilot).
+            &quot;(not captured)&quot; = no cookie: signed up before tracking, or Do Not Track / Global Privacy Control.
+          </p>
+          <div className={styles.grid2}>
+            <div><SignupTable dimension="First-touch source" rows={data.signups.bySource} total={data.signups.total} /></div>
+            <div><SignupTable dimension="First-touch landing page" rows={data.signups.byLanding} total={data.signups.total} /></div>
+          </div>
+        </>
+      ) : (
+        <p className={`${styles.sub} ${styles.noteTight}`}>Signups by first touch need supabase/2026-11-21-first-touch.sql (profiles columns).</p>
+      )}
 
       {data.hasFirstTouch ? (
         <>

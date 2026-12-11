@@ -134,6 +134,9 @@ export function trafficFromRequest(
 // ---------- Channel attribution (applied at report time, so rules can improve without rewriting rows) ----------
 
 export const DIRECT_CHANNEL = "direct";
+/** Channels that are an AI assistant sending the visit (utm_source=chatgpt.com, a claude.ai referrer, ...). */
+export const AI_ASSISTANT_CHANNELS: ReadonlySet<string> = new Set(["chatgpt", "perplexity", "claude", "gemini", "copilot"]);
+export const isAiAssistantChannel = (channel: string) => AI_ASSISTANT_CHANNELS.has(channel);
 export const NOT_CAPTURED_CHANNEL = "(not captured)";
 
 const CHANNEL_RULES: [RegExp, string][] = [
@@ -144,6 +147,10 @@ const CHANNEL_RULES: [RegExp, string][] = [
   [/^reddit$|(^|\.)reddit\.com$/, "reddit"],
   [/^youtube$|(^|\.)youtube\.com$|^youtu\.be$/, "youtube"],
   [/^threads$|(^|\.)threads\.(net|com)$/, "threads"],
+  // AI assistants first: gemini.google.com must not fold into "google".
+  [/^claude$|(^|\.)claude\.ai$/, "claude"],
+  [/^gemini$|(^|\.)gemini\.google\.com$/, "gemini"],
+  [/^copilot$|(^|\.)copilot\.microsoft\.com$/, "copilot"],
   [/^google$|(^|\.)google\.[a-z.]+$/, "google"],
   [/(^|\.)bing\.com$|^bing$/, "bing"],
   [/(^|\.)duckduckgo\.com$/, "duckduckgo"],
@@ -183,7 +190,7 @@ const clean = (v: unknown): string | null => (typeof v === "string" && TOKEN.tes
 /** The first-touch of a visit: utm, else referrer host, else in-app browser guess, else direct. Landing is a path only. */
 export function firstTouchFromTraffic(t: Pick<TrafficFields, "utm_source" | "utm_medium" | "referrer_host" | "landing_path" | "in_app_source">, utmCampaign?: string | null): FirstTouch {
   const source = resolveChannel(t.utm_source, t.referrer_host, t.in_app_source);
-  const medium = clean(t.utm_medium) ?? (t.utm_source ? null : t.referrer_host ? "referral" : t.in_app_source ? "in-app" : null);
+  const medium = clean(t.utm_medium) ?? (isAiAssistantChannel(source) ? "ai" : t.utm_source ? null : t.referrer_host ? "referral" : t.in_app_source ? "in-app" : null);
   return { source, medium, campaign: clean(utmCampaign), landing: t.landing_path };
 }
 
