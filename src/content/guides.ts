@@ -2,6 +2,7 @@ import { expandedGuides } from "@/content/guide-expansion";
 import { guideSeo } from "@/content/guide-seo";
 import { seoGuidesBatch1 } from "@/content/seo-guides-1";
 import { seoGuidesBatch2 } from "@/content/seo-guides-2";
+import { seoGuidesBatch3 } from "@/content/seo-guides-3";
 
 export type GuideSection = {
   title: string;
@@ -358,9 +359,9 @@ function withSeo(guide: Guide): Guide {
   return { ...guide, metaTitle: seo.metaTitle, h1: seo.h1, description: seo.description, intro: seo.intro };
 }
 
-export const guides: Guide[] = [...originalGuides, ...expandedGuides, ...seoGuidesBatch1, ...seoGuidesBatch2].map(withSeo);
+export const guides: Guide[] = [...originalGuides, ...expandedGuides, ...seoGuidesBatch1, ...seoGuidesBatch2, ...seoGuidesBatch3].map(withSeo);
 
-const seoSlugSet = new Set([...seoGuidesBatch1, ...seoGuidesBatch2].map((guide) => guide.slug));
+const seoSlugSet = new Set([...seoGuidesBatch1, ...seoGuidesBatch2, ...seoGuidesBatch3].map((guide) => guide.slug));
 export const seoGuides: Guide[] = guides.filter((guide) => seoSlugSet.has(guide.slug));
 
 export const guideSlugs = guides.map((guide) => guide.slug);

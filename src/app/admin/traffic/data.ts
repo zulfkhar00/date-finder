@@ -3,7 +3,8 @@ import { describeFiltered, summariseFiltered } from "@/lib/bot-quality";
 import { heroExperiment, type HeroRow } from "@/lib/hero-report";
 import { buildTrafficModel, liveNow, periodStats, rangeWindows, RANGE_MS, type LiveNow, type PeriodStats, type RangeKey } from "@/lib/traffic-report";
 import { AdminDataError } from "../_lib/data";
-import { loadTrafficRows } from "../_lib/traffic-data";
+import { signupsByFirstTouch, type SignupSources } from "@/lib/signup-sources";
+import { loadSignupProfiles, loadTrafficRows } from "../_lib/traffic-data";
 
 export type TrafficPageData = {
   range: RangeKey;
@@ -16,7 +17,7 @@ export type TrafficPageData = {
   captureSince: number | null;
   hasCountry: boolean;
   /** "Where people come from": its own 7 d / 30 d window, independent of the page range. */
-  sources: { window: SourceWindow; stats: PeriodStats; inAppColumn: boolean; hasFirstTouch: boolean };
+  sources: { window: SourceWindow; stats: PeriodStats; inAppColumn: boolean; hasFirstTouch: boolean; signups: SignupSources | null };
   nowMs: number;
   /** Whether suspect sessions are counted (?suspect=1). Bots never are. */
   includeSuspect: boolean;
@@ -42,6 +43,7 @@ export async function getTrafficPage(range: RangeKey, sourceWindow: SourceWindow
   } catch {
     throw new AdminDataError("traffic", undefined);
   }
+  const profiles = await loadSignupProfiles(nowMs - RANGE_MS["30d"]);
   const model = buildTrafficModel(rows.events, rows.reservations, rows.firstTouchByStripe, { includeSuspect, nowMs, internalUserIds: rows.internalUserIds });
   let earliest: number | null = null;
   for (const s of model.sessions.values()) earliest = earliest === null ? s.firstAt : Math.min(earliest, s.firstAt);
@@ -56,7 +58,7 @@ export async function getTrafficPage(range: RangeKey, sourceWindow: SourceWindow
     trafficColumns: rows.trafficColumns,
     captureSince: model.captureSince,
     hasCountry: [...model.sessions.values()].some((s) => s.country),
-    sources: { window: sourceWindow, stats: periodStats(model, nowMs - RANGE_MS[sourceWindow], nowMs + 1), inAppColumn: rows.inAppColumn, hasFirstTouch: rows.firstTouchByStripe.size > 0 },
+    sources: { window: sourceWindow, stats: periodStats(model, nowMs - RANGE_MS[sourceWindow], nowMs + 1), inAppColumn: rows.inAppColumn, hasFirstTouch: rows.firstTouchByStripe.size > 0, signups: profiles ? signupsByFirstTouch(profiles, nowMs - RANGE_MS[sourceWindow], nowMs + 1) : null },
     nowMs,
     includeSuspect,
     filteredNote: describeFiltered(filtered),

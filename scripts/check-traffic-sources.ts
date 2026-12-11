@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { isAiAssistantChannel } from "../src/lib/traffic";
+import { signupsByFirstTouch } from "../src/lib/signup-sources";
 import { funnelRowAttempts } from "../src/lib/funnel";
 import {
   firstTouchFromTraffic, inAppSource, normalizeChannel, parseFirstTouch, privacySignal, resolveChannel, serializeFirstTouch, shouldSetFirstTouch, trafficFromRequest
@@ -159,3 +161,24 @@ assert.equal(buildUtmLink({ path: "//evil.com", source: "x", medium: "social" })
 assert.equal(buildUtmLink({ path: "/a?b=1", source: "x", medium: "social" }).ok, false);
 
 console.log("traffic source checks passed");
+
+// AI-assistant channels + signups by first touch (internal excluded, window respected).
+{
+  assert.equal(normalizeChannel("chatgpt.com"), "chatgpt");
+  assert.equal(normalizeChannel("claude.ai"), "claude");
+  assert.equal(normalizeChannel("gemini.google.com"), "gemini");
+  assert.equal(normalizeChannel("copilot.microsoft.com"), "copilot");
+  assert.equal(normalizeChannel("perplexity.ai"), "perplexity");
+  const ft = firstTouchFromTraffic({ utm_source: "chatgpt.com", utm_medium: null, referrer_host: null, landing_path: "/guides/x", in_app_source: null });
+  assert.deepEqual([ft.source, ft.medium, ft.landing], ["chatgpt", "ai", "/guides/x"]);
+  assert.equal(firstTouchFromTraffic({ utm_source: null, utm_medium: null, referrer_host: "claude.ai", landing_path: "/", in_app_source: null }).medium, "ai");
+  assert.equal(isAiAssistantChannel("instagram"), false);
+  const day = 86_400_000;
+  const now = Date.parse("2026-12-11T12:00:00Z");
+  const p = (ago: number, source: string | null, landing: string | null, internal = false) => ({ created_at: new Date(now - ago * day).toISOString(), internal, first_touch_source: source, first_touch_landing: landing });
+  const r = signupsByFirstTouch([p(1, "chatgpt", "/guides/a"), p(2, "chatgpt", "/guides/a"), p(3, "instagram", "/"), p(1, "chatgpt", "/", true), p(20, "claude", "/guides/b"), p(4, null, null)], now - 7 * day, now + 1);
+  assert.equal(r.total, 4);
+  assert.equal(r.ai, 2);
+  assert.deepEqual(r.bySource.map((x) => [x.key, x.signups]), [["chatgpt", 2], ["(not captured)", 1], ["instagram", 1]]);
+  assert.deepEqual(r.byLanding[0], { key: "/guides/a", signups: 2 });
+}
