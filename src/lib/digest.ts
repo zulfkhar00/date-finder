@@ -23,6 +23,15 @@ export function signupsLine(signups: SignupStats | null, now: Date): string {
   return `${label}: ${signups.day} (30d ${signups.month})${note}`;
 }
 
+const TOP_COUNTRIES = 5;
+
+/** "XX 9, YY 5, other 3": the largest countries first, the rest summed. Empty when nothing was blocked. */
+function countryList(counts: Record<string, number>): string {
+  const sorted = Object.entries(counts).sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
+  const other = sorted.slice(TOP_COUNTRIES).reduce((sum, [, count]) => sum + count, 0);
+  return [...sorted.slice(0, TOP_COUNTRIES).map(([code, count]) => `${code} ${count}`), ...(other ? [`other ${other}`] : [])].join(", ");
+}
+
 export type DigestCheckouts = { day: CheckoutSignals; month: CheckoutSignals };
 
 /** What happened to the checkouts opened in each window (the /admin Checkout panel's report). */
@@ -39,6 +48,7 @@ export function buildDigestText(input: { now: Date; day: RealFunnel | null; mont
   const line = (label: string, pick: (f: RealFunnel) => number) => `${label}: ${show(day ? pick(day) : undefined)} (30d ${show(month ? pick(month) : undefined)})`;
   const date = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "short", day: "numeric" }).format(now);
   const ex = month?.excluded;
+  const blockedCountries = month ? countryList(month.payScreenBlockedCountries) : "";
   return [
     `📊 Daily digest, ${date} (last 24h, real traffic only)`,
     line("Page views (visitors)", (f) => f.visitors),
@@ -49,6 +59,7 @@ export function buildDigestText(input: { now: Date; day: RealFunnel | null; mont
     line("Onboarding done", (f) => f.onboardingComplete),
     line(`· ${PAY_SCREEN_STEP.label}`, (f) => f.steps[PAY_SCREEN_STEP.key]),
     line(`· ${PAY_SCREEN_STEP.label}, country notice and no recorded checkout`, (f) => f.payScreenBlocked),
+    ...(blockedCountries ? [`· Blocked countries (30d): ${blockedCountries}`] : []),
     line("Checkout opened", (f) => f.checkouts),
     ...CHECKOUT_LINES.map(([label, key]) => `· ${label}: ${show(checkouts?.day[key])} (30d ${show(checkouts?.month[key])})`),
     // Browser signals were unavailable on these sessions. Successful payment can still imply a loaded form.
