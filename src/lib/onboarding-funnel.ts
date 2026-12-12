@@ -7,11 +7,13 @@
 
 /** Between "Onboarding opened" and "Onboarding done". */
 export const ANSWER_STEPS = [
-  { key: "basicsDone", event: "ob_basics_done", label: "Basics accepted" },
+  { key: "basicsDone", event: "ob_basics_done", label: "First screen accepted (birthday)" },
   { key: "step2", event: "reserve_step_2", label: "Email screen (guests)" },
   { key: "codeSent", event: "ob_code_sent", label: "Code sent (guests)" },
   { key: "codeVerified", event: "ob_code_verified", label: "Code accepted (guests)" },
   { key: "step3", event: "reserve_step_3", label: "Signed in with code" },
+  // The same event as the first screen, told apart by detail.fields = "name_who" (see stepOf). Only recorded since "one field first".
+  { key: "youDone", event: "ob_basics_done", label: "Name + who accepted (after the code)" },
   { key: "apps", event: "ob_apps", label: "Apps screen" },
   { key: "about", event: "ob_about", label: "About screen" },
   { key: "type", event: "ob_type", label: "Type screen" },
@@ -33,10 +35,18 @@ export type StepKey = (typeof ANSWER_STEPS)[number]["key"] | typeof PAY_SCREEN_S
 
 export const STEP_KEYS: readonly StepKey[] = [...ANSWER_STEPS.map((s) => s.key), PAY_SCREEN_STEP.key];
 
-const BY_EVENT: ReadonlyMap<string, StepKey> = new Map([...ANSWER_STEPS, PAY_SCREEN_STEP].map((s) => [s.event, s.key]));
+// youDone shares its event with basicsDone, so it is not in this map: stepOf tells them apart by the detail.
+const BY_EVENT: ReadonlyMap<string, StepKey> = new Map([...ANSWER_STEPS, PAY_SCREEN_STEP].filter((s) => s.key !== "youDone").map((s) => [s.event, s.key]));
 
-/** The step an event records, or undefined for any other event. */
-export const stepOf = (event: string): StepKey | undefined => BY_EVENT.get(event);
+/**
+ * The step an event records, or undefined for any other event. `detail` only matters for ob_basics_done: the
+ * name + who screen (detail.fields "name_who") is its own step; every other ob_basics_done (the first screen,
+ * and every row from before "one field first", which carry no detail) is the first one.
+ */
+export function stepOf(event: string, detail?: { fields?: unknown } | null): StepKey | undefined {
+  if (event === "ob_basics_done" && detail?.fields === "name_who") return "youDone";
+  return BY_EVENT.get(event);
+}
 
 /** One value per step. */
 export function perStep<T>(value: (key: StepKey) => T): Record<StepKey, T> {

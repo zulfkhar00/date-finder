@@ -207,7 +207,9 @@ export function splitDates<T extends { starts_at: string }>(dates: readonly T[],
   return { upcoming: dates.filter((d) => Date.parse(d.starts_at) >= cutoff), past: dates.filter((d) => Date.parse(d.starts_at) < cutoff).reverse() };
 }
 
-// Onboarding screens, in order: 0 basics (name, birthday, who), 1 apps (guests see the email code here first),
-// 2 about, 3 type, 4 photos, 5 consent, 6 early access.
-export const CONSENT_STEP = 5;
-export const PAY_STEP = 6;
+// Onboarding screens, in order: 0 birthday (the 18+ gate, the only first question), 1 name + who (guests see the email
+// code here first, so they meet it right after the code), 2 apps, 3 about, 4 type, 5 photos, 6 consent, 7 early access.
+// "One field first" inserted screen 1: onboarding_step values saved before it point one screen too early (harmless: that
+// screen is shown again with the saved answers filled in).
+export const CONSENT_STEP = 6;
+export const PAY_STEP = 7;

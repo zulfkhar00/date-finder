@@ -3,7 +3,7 @@
 // longer than the link works. Only the same browser can pick them up. No window access: the storage objects are passed
 // in, so scripts/check-link-handoff.ts can run it. Callers catch: storage can be blocked and then throws.
 import { draftFrom, type Draft } from "@/lib/app/draft";
-import { GUEST_KEY, PENDING_CODE_KEY, PENDING_CODE_TTL_MS, basicsBlank, basicsOf, parseGuestSaved, type Basics } from "@/lib/app/onboarding-flow";
+import { AGE_FIRST, GUEST_KEY, PENDING_CODE_KEY, PENDING_CODE_TTL_MS, basicsBlank, basicsOf, parseGuestSaved, type Basics } from "@/lib/app/onboarding-flow";
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export type Handoff = { email: string; sid: string; at: number; d: Basics };
@@ -76,7 +76,7 @@ export function receiveHandoff(session: Store, local: Store, email: string, blan
   const own = parseGuestSaved(session.getItem(GUEST_KEY));
   if (own && !basicsBlank(basicsOf(own.d))) return null;
   // step 1: the email screen, which is how far the tab that asked for the code had got.
-  if (blankProfile) session.setItem(GUEST_KEY, JSON.stringify({ d: { ...draftFrom(null, null, []), ...pending.d }, step: 1 }));
+  if (blankProfile) session.setItem(GUEST_KEY, JSON.stringify({ d: { ...draftFrom(null, null, []), ...pending.d }, step: 1, flow: AGE_FIRST }));
   else session.removeItem(GUEST_KEY);
   return pending.sid;
 }

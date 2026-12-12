@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { cleanClientSignals } from "@/lib/bot-quality";
 import { CHECKOUT_CLIENT_EVENTS, cleanCheckoutId, cleanClientDetail } from "@/lib/checkout-events";
-import { cleanCodeErrorDetail, ONBOARDING_ONCE_EVENTS } from "@/lib/onboarding-events";
+import { cleanBasicsDetail, cleanCodeErrorDetail, ONBOARDING_ONCE_EVENTS } from "@/lib/onboarding-events";
 
 // Shared by the browser capture code and the server routes. Values are first-party only and
 // never include personal data: UTM values that look like an email are dropped, and the
@@ -96,6 +96,6 @@ export const clientEventSchema = z.object({
   if (checkoutEventSet.has(value.event) && !value.checkoutId) ctx.addIssue({ code: "custom", message: "checkoutId required", path: ["checkoutId"] });
 }).transform((value) => ({
   ...value,
-  // Detail is only ever read for checkout diagnostics and the reason of a refused code; every other event keeps none.
-  detail: value.event === "ob_code_error" ? cleanCodeErrorDetail(value.detail) : checkoutEventSet.has(value.event) ? cleanClientDetail(value.detail, value.checkoutId) : {}
+  // Detail is only ever read for checkout diagnostics, the reason of a refused code and the flow tokens of ob_basics_done; every other event keeps none.
+  detail: value.event === "ob_code_error" ? cleanCodeErrorDetail(value.detail) : value.event === "ob_basics_done" ? cleanBasicsDetail(value.detail) : checkoutEventSet.has(value.event) ? cleanClientDetail(value.detail, value.checkoutId) : {}
 }));

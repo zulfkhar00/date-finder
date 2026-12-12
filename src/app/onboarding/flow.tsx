@@ -7,11 +7,11 @@ import dynamic from "next/dynamic";
 import { PhotoManager } from "@/components/app/photo-manager";
 import { StepFields } from "@/components/app/step-fields";
 import { payloadFor, type Draft } from "@/lib/app/draft";
-import { adoptGuestAnswers, advanceStep, giveConsent, saveBasics, saveStep } from "@/lib/app/actions";
+import { adoptGuestAnswers, advanceStep, giveConsent, saveBasics, saveNameWho, saveStep } from "@/lib/app/actions";
 import { CONSENT_STATEMENT, CONSENT_STEP, stepSchemas } from "@/lib/app/domain";
 import type { Photo } from "@/lib/app/data";
 import { adoptFunnelSessionId, captureAttribution, getFunnelSessionId, trackEvent } from "@/lib/attribution-client";
-import { GUEST_KEY, NETWORK_ERROR, PENDING_CODE_KEY, accountCopy, ageForCheckout, primaryLabel, basicsBlank, basicsOf, mergeGuestBasics, parseGuestSaved, withTimeout } from "@/lib/app/onboarding-flow";
+import { AGE_FIRST, GUEST_KEY, NETWORK_ERROR, PENDING_CODE_KEY, accountCopy, ageForCheckout, primaryLabel, basicsBlank, basicsOf, guestAnsweredNameWho, mergeGuestBasics, parseGuestSaved, withTimeout } from "@/lib/app/onboarding-flow";
 import { decidePop, leaveOnboardingTarget, stepFromState, stepState } from "@/lib/app/step-history";
 import { readHandoff, receiveHandoff, refreshHandoff } from "@/lib/app/link-handoff";
 import { AccountStep } from "./account-step";
@@ -28,12 +28,14 @@ function browserTimezone(): string | undefined {
 // Stripe.js only loads when the payment step opens.
 const EmbeddedPayment = dynamic(() => import("@/components/embedded-payment").then((m) => m.EmbeddedPayment), { ssr: false });
 
-type StepKey = "basics" | "apps" | "about" | "type" | "photos" | "consent" | "pay";
+type StepKey = "basics" | "you" | "apps" | "about" | "type" | "photos" | "consent" | "pay";
 type StepDef = { key: StepKey; title: string; sub?: string; event?: "ob_apps" | "ob_about" | "ob_type" | "ob_photos" | "ob_consent" | "ob_pay" };
-// Everything but the consent box is optional. The questions that matter most come first; the photo upload is last
-// so nobody has to find photos before they have an account and a profile.
+// Everything but the birthday and the consent box is optional. "One field first": the first screen asks only the
+// birthday (the 18+ gate); name and who-you-want come right after the email code. The questions that matter most
+// come first; the photo upload is last so nobody has to find photos before they have an account and a profile.
 const STEPS: StepDef[] = [
-  { key: "basics", title: "A bit about you", sub: "We create your dating profiles and run them for you. To start, we only need your birthday (18+). The rest is optional." },
+  { key: "basics", title: "A bit about you", sub: "We create your dating profiles and run them for you. To start, we only need your birthday (18+)." },
+  { key: "you", title: "A bit more about you", sub: "Optional. Your first name, and who you want to meet." },
   { key: "apps", title: "Which apps?", sub: "Optional. We create your profile on each one you pick and run it for you. You just show up.", event: "ob_apps" },
   { key: "about", title: "What do you do?", sub: "Optional. Your profile bio comes from this.", event: "ob_about" },
   { key: "type", title: "What's your type?", sub: "Optional. Who you want to meet, and what's a no.", event: "ob_type" },
@@ -42,8 +44,11 @@ const STEPS: StepDef[] = [
   { key: "pay", title: "Activate your profile", event: "ob_pay" }
 ];
 const LAST_FORM = CONSENT_STEP;
-// Visitors who are not signed in answer the basics first; the email code comes at this step (the apps step once signed in).
+// Visitors who are not signed in give their birthday first; the email code comes at this step (the name + who step once signed in).
 const GUEST_ACCOUNT_STEP = 1;
+// Funnel detail on ob_basics_done, so "one field first" can be compared with the old one-screen basics (rows without it).
+const BIRTHDAY_DETAIL = { flow: AGE_FIRST, fields: "birthday" } as const;
+const NAME_WHO_DETAIL = { flow: AGE_FIRST, fields: "name_who" } as const;
 
 export function OnboardingFlow({ guest, email, draft: initial, photos: initialPhotos, startStep, paid, paidOffered = true }: { guest: boolean; email: string; draft: Draft; photos: Photo[]; startStep: number; paid: boolean; paidOffered?: boolean }) {
   const router = useRouter();
@@ -140,10 +145,12 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
           adopting.current = true;
           void (async () => {
             let ok = false;
-            for (let attempt = 0; attempt < 2 && !ok; attempt++) ok = await withTimeout(adoptGuestAnswers(basicsOf(saved.d), browserTimezone())).then((r) => r.ok, () => false);
-            if (!ok) return; // stays on the basics screen with the answers filled in; Continue saves them
+            // Answers from the old one-screen basics already hold the name and who: that screen is not asked again.
+            const skipYou = guestAnsweredNameWho(saved);
+            for (let attempt = 0; attempt < 2 && !ok; attempt++) ok = await withTimeout(adoptGuestAnswers(basicsOf(saved.d), browserTimezone(), skipYou)).then((r) => r.ok, () => false);
+            if (!ok) return; // stays on the first screen with the answers filled in; Continue saves them
             try { window.sessionStorage.removeItem(GUEST_KEY); } catch { /* storage unavailable */ }
-            if (stepNow.current === 0) setStep(1);
+            if (stepNow.current === 0) setStep(skipYou ? 2 : 1);
           })();
         }
       }
@@ -153,7 +160,7 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
   /* eslint-enable react-hooks/set-state-in-effect */
   useEffect(() => {
     if (!guest || !ready) return;
-    try { window.sessionStorage.setItem(GUEST_KEY, JSON.stringify({ d, step })); } catch { /* storage unavailable */ }
+    try { window.sessionStorage.setItem(GUEST_KEY, JSON.stringify({ d, step, flow: AGE_FIRST })); } catch { /* storage unavailable */ }
     try { refreshHandoff(window.localStorage, getFunnelSessionId(), d); } catch { /* storage unavailable */ }
     if (step === GUEST_ACCOUNT_STEP) trackEvent("reserve_step_2", { oncePerSession: true });
   }, [guest, ready, d, step]);
@@ -168,8 +175,8 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
     setBusy(true); setError("");
     try {
       if (guest && def.key === "basics") {
-        // Not signed in yet: check the answers here, keep them in the page, save them after the email code.
-        for (const k of ["name", "birthday", "who"] as const) {
+        // Not signed in yet: check the birthday here (the only question on this screen), keep it in the page, save it after the email code.
+        for (const k of ["birthday"] as const) {
           const parsed = stepSchemas[k].safeParse(payloadFor(k, d));
           if (!parsed.success) {
             const message = parsed.error.issues[0]?.message ?? "Check your answers.";
@@ -179,9 +186,13 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
           }
         }
       } else if (def.key === "basics") {
+        // A member still on the first screen (the save after the code did not go through): the birthday, and whatever else the draft holds.
         const r = await withTimeout(saveBasics(basicsOf(d), step + 1, browserTimezone()));
         if (!r.ok) { setError(r.error); return; }
         try { window.sessionStorage.removeItem(GUEST_KEY); } catch { /* storage unavailable */ }
+      } else if (def.key === "you") {
+        const r = await withTimeout(saveNameWho({ firstName: d.firstName, gender: d.gender, interestedIn: d.interestedIn }, step + 1));
+        if (!r.ok) { setError(r.error); return; }
       } else if (def.key === "photos") {
         const r = await withTimeout(advanceStep(step + 1));
         if (!r.ok) { setError(r.error); return; }
@@ -195,8 +206,10 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
         const r = await withTimeout(saveStep(def.key, payloadFor(def.key, d), step + 1));
         if (!r.ok) { setError(r.error); return; }
       }
-      // The first answers were accepted (checked here for a guest, saved for a member). Once per session, whatever Back does.
-      if (def.key === "basics") trackEvent("ob_basics_done", { oncePerSession: true });
+      // The first screen was accepted (checked here for a guest, saved for a member), then the name + who one (an answered or
+      // skipped screen both count as passed only when it was saved). Once per session each, whatever Back does.
+      if (def.key === "basics") trackEvent("ob_basics_done", { oncePerSession: true, detail: BIRTHDAY_DETAIL });
+      if (def.key === "you" && !isBlank) trackEvent("ob_basics_done", { oncePerSession: true, onceKey: "name_who", detail: NAME_WHO_DETAIL });
       goTo(Math.min(step + 1, STEPS.length - 1));
     } catch {
       // Dropped connection or a save that never answered: say so and keep the answers on screen.
@@ -252,7 +265,8 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
   // Only the consent box is required. Every other step can be skipped.
   const canContinue = def.key === "consent" ? agreed : def.key === "photos" ? !photoBusy : true;
   const isBlank =
-    def.key === "basics" ? d.firstName.trim() === "" && d.birthday === "" && !d.gender && d.interestedIn.length === 0 :
+    def.key === "basics" ? d.birthday === "" :
+    def.key === "you" ? d.firstName.trim() === "" && !d.gender && d.interestedIn.length === 0 :
     def.key === "photos" ? photoCount === 0 :
     def.key === "about" ? !d.job.trim() && !d.heightCm && d.interests.every((x) => !x.trim()) :
     def.key === "type" ? !d.city.trim() && !d.ageMin && !d.ageMax && !d.lookingFor && d.dealbreakers.every((x) => !x.trim()) :
@@ -297,9 +311,10 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
               <div className="app-card"><Lock size={22} aria-hidden /><p style={{ marginTop: 8, fontWeight: 700 }}>Your profile is saved.</p><p className="app-sub">Next is a one-time early-access payment, handled by Stripe. You see the exact price and what it covers before you pay anything.</p></div>
             </>
            ) : def.key === "basics" ? (
+            <StepFields step="birthday" d={d} set={set} compact error={birthdayError} />
+           ) : def.key === "you" ? (
             <div style={{ display: "grid", gap: 22 }}>
               <StepFields step="name" d={d} set={set} compact />
-              <StepFields step="birthday" d={d} set={set} compact error={birthdayError} />
               <StepFields step="who" d={d} set={set} />
             </div>
            ) : <StepFields step={def.key} d={d} set={set} />}

@@ -10,7 +10,7 @@ import { trackEvent, getFunnelSessionId } from "../src/lib/attribution-client";
 import { resetPresenceForTests } from "../src/lib/client-signals";
 import type { LoginState } from "../src/lib/app/sign-in-code";
 import { ANSWER_STEPS } from "../src/lib/onboarding-funnel";
-import { CODE_ERROR_REASONS, ONBOARDING_ONCE_EVENTS, cleanCodeErrorDetail, codeErrorReason, onVerifiedCode, onboardingDedupeKey, refineCodeError } from "../src/lib/onboarding-events";
+import { CODE_ERROR_REASONS, ONBOARDING_ONCE_EVENTS, cleanBasicsDetail, cleanCodeErrorDetail, codeErrorReason, onVerifiedCode, onboardingDedupeKey, refineCodeError } from "../src/lib/onboarding-events";
 import { formatRatio, stepFunnel, stepFunnelRows, stepFunnelWindow, STEP_NOTES } from "../src/lib/step-funnel";
 import { buildTrafficModel, emptyCodeSide, periodStats, type TrafficEvent } from "../src/lib/traffic-report";
 import { utcWindowStart } from "../src/lib/bot-quality";
@@ -125,10 +125,19 @@ const count = (event: string) => bodies().filter((x) => x.event === event).lengt
   assert.deepEqual(parsed.signals, ["webdriver"]);
   assert.deepEqual(clientEventSchema.parse({ sessionId: "11111111-1111-4111-8111-111111111111", event: "ob_code_error", detail: { reason: "123456" } }).detail, {}, "a reason outside the enum is dropped");
   assert.deepEqual(clientEventSchema.parse({ sessionId: "11111111-1111-4111-8111-111111111111", event: "ob_code_error", detail: "482913" }).detail, {});
-  for (const event of ONBOARDING_ONCE_EVENTS.filter((e) => e !== "ob_code_error")) {
+  for (const event of ONBOARDING_ONCE_EVENTS.filter((e) => e !== "ob_code_error" && e !== "ob_basics_done")) {
     const p = clientEventSchema.parse({ sessionId: "11111111-1111-4111-8111-111111111111", event, detail: { reason: "wrong", code: "123456", email: "a@b.co" } });
     assert.deepEqual(p.detail, {}, `${event} keeps no detail`);
   }
+  // ob_basics_done keeps only the two flow tokens ("one field first"); a row without them is the old one-screen basics.
+  const basicsOf = (detail: unknown) => clientEventSchema.parse({ sessionId: "11111111-1111-4111-8111-111111111111", event: "ob_basics_done", detail }).detail;
+  assert.deepEqual(basicsOf({ flow: "age_first", fields: "birthday" }), { flow: "age_first", fields: "birthday" });
+  assert.deepEqual(basicsOf({ flow: "age_first", fields: "name_who", email: "a@b.co", name: "Sam", birthday: "1990-01-01" }), { flow: "age_first", fields: "name_who" }, "nothing else is stored");
+  assert.deepEqual(basicsOf({ flow: "age_first", fields: "everything" }), {}, "an unknown screen is dropped");
+  assert.deepEqual(basicsOf({ flow: "other", fields: "birthday" }), {}, "an unknown flow is dropped");
+  assert.deepEqual(basicsOf(undefined), {}, "no detail = the old flow");
+  assert.deepEqual(basicsOf("name_who"), {});
+  assert.deepEqual(cleanBasicsDetail([{ flow: "age_first", fields: "birthday" }]), {});
   assert.equal(clientEventSchema.safeParse({ sessionId: "11111111-1111-4111-8111-111111111111", event: "ob_code_entered" }).success, false, "unknown events are refused");
 }
 
@@ -136,6 +145,9 @@ const count = (event: string) => bodies().filter((x) => x.event === event).lengt
 for (const event of ONBOARDING_ONCE_EVENTS) assert.ok((CLIENT_EVENTS as readonly string[]).includes(event), `${event} is accepted by /api/event`);
 const SID = "11111111-1111-4111-8111-111111111111";
 assert.equal(onboardingDedupeKey("ob_basics_done", SID), `ob_basics_done:${SID}`);
+assert.equal(onboardingDedupeKey("ob_basics_done", SID, "birthday"), `ob_basics_done:${SID}`, "the first screen keeps the key it always had");
+assert.equal(onboardingDedupeKey("ob_basics_done", SID, "name_who"), `ob_basics_done:name_who:${SID}`, "the name + who screen records once more, under its own key");
+assert.notEqual(onboardingDedupeKey("ob_basics_done", SID, "name_who"), onboardingDedupeKey("ob_basics_done", SID, "birthday"));
 assert.equal(onboardingDedupeKey("ob_code_error", SID, "expired"), `ob_code_error:${SID}:expired`);
 assert.equal(onboardingDedupeKey("ob_code_error", SID), `ob_code_error:${SID}:unknown`);
 assert.notEqual(onboardingDedupeKey("ob_code_error", SID, "wrong"), onboardingDedupeKey("ob_code_error", SID, "expired"));
@@ -157,7 +169,8 @@ assert.equal(refineCodeError("wrong", null, 5 * HOUR, HOUR), "wrong", "send time
 // ---------- Route + SQL wiring ----------
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const route = read("../src/app/api/event/route.ts");
-assert.match(route, /onboardingDedupeKey\(onceEvent, parsed\.data\.sessionId, reason\)/);
+assert.match(route, /onboardingDedupeKey\(onceEvent, parsed\.data\.sessionId, reason \?\? basicsFields\)/);
+assert.match(route, /detail: basics/, "the flow tokens are stored with ob_basics_done");
 const sql = read("../supabase/2026-12-02-onboarding-step-events.sql");
 const listed = new Set([...sql.slice(sql.indexOf("check (event in")).matchAll(/'([a-z0-9_]+)'/g)].map((m) => m[1]));
 for (const event of [...CLIENT_EVENTS, ...SERVER_EVENTS]) assert.ok(listed.has(event), `${event} is allowed by the event check`);
@@ -171,7 +184,10 @@ const account = read("../src/app/onboarding/account-step.tsx");
 for (const [event, source] of [["ob_basics_done", flow], ["ob_consent_ok", flow], ["ob_code_verified", account], ["ob_code_resend", account], ["ob_code_error", account], ["ob_pay", flow]] as const) {
   assert.ok(source.includes(`"${event}"`), `onboarding sends ${event}`);
 }
-assert.match(flow, /def\.key === "basics"\) trackEvent\("ob_basics_done", \{ oncePerSession: true \}\)/);
+assert.match(flow, /def\.key === "basics"\) trackEvent\("ob_basics_done", \{ oncePerSession: true, detail: BIRTHDAY_DETAIL \}\)/);
+assert.match(flow, /def\.key === "you" && !isBlank\) trackEvent\("ob_basics_done", \{ oncePerSession: true, onceKey: "name_who", detail: NAME_WHO_DETAIL \}\)/);
+assert.match(flow, /BIRTHDAY_DETAIL = \{ flow: AGE_FIRST, fields: "birthday" \}/);
+assert.match(flow, /NAME_WHO_DETAIL = \{ flow: AGE_FIRST, fields: "name_who" \}/);
 assert.match(account, /trackEvent\("ob_code_resend", \{ oncePerSession: true \}\)/);
 assert.doesNotMatch(account, /trackEvent\("ob_code_error"[^)]*(code|email)\b[^)]*\)\s*;?\s*\n/, "the code and the address are not passed to the event");
 
@@ -213,6 +229,9 @@ const DAY = 86_400_000;
 const TODAY = Date.UTC(2026, 11, 2);
 const events: TrafficEvent[] = [
   ...visit(1, "ob_pay", NOW - HOUR),
+  // "One field first": session 1 also passed the name + who screen after the code; session 2's first screen carried the flow detail.
+  ev(1, "ob_basics_done", NOW - HOUR + 7_500, { detail: { flow: "age_first", fields: "name_who" } }),
+  ev(2, "ob_basics_done", NOW - 2 * HOUR + 500, { detail: { flow: "age_first", fields: "birthday" } }),
   ...visit(2, "ob_code_sent", NOW - 2 * HOUR),
   ...visit(3, "reserve_start", NOW - 3 * HOUR),
   ...visit(4, "ob_code_sent", TODAY - 3 * DAY + HOUR),              // inside 7 d, inside 14 d
@@ -237,7 +256,9 @@ const at = (f: ReturnType<typeof funnelFor>, key: string) => f.rows.find((r) => 
 assert.equal(at(f7, "visitors").count, 4, "7 d: sessions 1-4; session 10 is a bot, 7-9 are bots or probes, 5 is older");
 assert.equal(at(f14, "visitors").count, 5, "14 d adds session 5; 6 is 15 days old");
 assert.equal(at(f7, "opened").count, 4);
-assert.equal(at(f7, "basicsDone").count, 3);
+assert.equal(at(f7, "basicsDone").count, 3, "the name + who row of session 1 is not a second first-screen count, and a detail-less (old flow) row still counts");
+assert.equal(at(f7, "youDone").count, 1, "only the name_who row");
+assert.equal(at(f14, "youDone").count, 1);
 assert.equal(at(f7, "codeSent").count, 3);
 assert.equal(at(f7, "codeVerified").count, 1);
 assert.equal(at(f7, "consentOk").count, 1);
@@ -247,7 +268,7 @@ assert.equal(at(f7, "getStarted").count, 4, "get_started");
 // Order: the steps come in the order a guest meets them.
 assert.deepEqual(f7.rows.map((r) => r.key), ["visitors", "getStarted", "opened", ...ANSWER_STEPS.map((s) => s.key), "payScreen"]);
 const keys = f7.rows.map((r) => r.key);
-for (const [a, b] of [["opened", "basicsDone"], ["basicsDone", "step2"], ["step2", "codeSent"], ["codeSent", "codeVerified"], ["codeVerified", "step3"], ["consent", "consentOk"], ["consentOk", "payScreen"]]) assert.ok(keys.indexOf(a) < keys.indexOf(b), `${a} before ${b}`);
+for (const [a, b] of [["opened", "basicsDone"], ["basicsDone", "step2"], ["step2", "codeSent"], ["codeSent", "codeVerified"], ["codeVerified", "step3"], ["step3", "youDone"], ["youDone", "apps"], ["consent", "consentOk"], ["consentOk", "payScreen"]]) assert.ok(keys.indexOf(a) < keys.indexOf(b), `${a} before ${b}`);
 // Step to step %.
 assert.equal(at(f7, "codeSent").ofPrev, at(f7, "codeSent").count / at(f7, "step2").count);
 assert.equal(formatRatio(at(f7, "codeVerified").ofPrev), "33.3%");

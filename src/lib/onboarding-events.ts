@@ -1,7 +1,11 @@
 // The per-step onboarding events added for the honest funnel, and what each may carry. Pure: shared by the
 // browser, /api/event, the admin funnel and the tests.
 //
-//   ob_basics_done   the first answers (name, birthday, who) were accepted and the visitor moved on
+//   ob_basics_done   the first screen was accepted and the visitor moved on. "One field first" (detail.flow =
+//                    "age_first"): the first screen asks only the birthday (detail.fields = "birthday"); name and
+//                    "who" come right after the email code, and the same event is recorded again for that screen
+//                    (detail.fields = "name_who", its own dedupe key). Rows from before carry no detail: the old
+//                    one-screen basics (name + birthday + who).
 //   ob_code_verified the emailed code checked out (the account exists and the visitor is signed in)
 //   ob_code_error    a code was refused; detail.reason is one of CODE_ERROR_REASONS, never the code
 //   ob_code_resend   "Resend code" was pressed
@@ -41,9 +45,25 @@ export function onVerifiedCode<S extends { step: string }>(verify: (prev: S, for
   };
 }
 
-/** One row per session per event (per reason for ob_code_error). */
-export function onboardingDedupeKey(event: OnboardingOnceEvent, sessionId: string, reason?: CodeErrorReason): string {
-  return event === "ob_code_error" ? `${event}:${sessionId}:${reason ?? "unknown"}` : `${event}:${sessionId}`;
+/** Which screen an ob_basics_done belongs to. "birthday" = the first screen, "name_who" = the one after the email code. */
+export const BASICS_FIELDS = ["birthday", "name_who"] as const;
+export type BasicsFields = (typeof BASICS_FIELDS)[number];
+export const BASICS_FLOW = "age_first";
+export type BasicsDetail = { flow: typeof BASICS_FLOW; fields: BasicsFields };
+
+export const isBasicsFields = (value: unknown): value is BasicsFields => typeof value === "string" && (BASICS_FIELDS as readonly string[]).includes(value);
+
+/** The stored detail of an ob_basics_done: the two tokens above, anything else the browser sent is dropped. */
+export function cleanBasicsDetail(value: unknown): BasicsDetail | Record<string, never> {
+  const v = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  return v.flow === BASICS_FLOW && isBasicsFields(v.fields) ? { flow: BASICS_FLOW, fields: v.fields } : {};
+}
+
+/** One row per session per event (per reason for ob_code_error, per screen for the name_who ob_basics_done; the first screen keeps the old key). */
+export function onboardingDedupeKey(event: OnboardingOnceEvent, sessionId: string, part?: CodeErrorReason | BasicsFields): string {
+  if (event === "ob_code_error") return `${event}:${sessionId}:${part ?? "unknown"}`;
+  if (event === "ob_basics_done" && part === "name_who") return `${event}:name_who:${sessionId}`;
+  return `${event}:${sessionId}`;
 }
 
 /** Maps a sign-in provider error to a reason. Supabase answers a wrong and an expired token alike (otp_expired), so "expired" is decided by the browser from the code's age (see refineCodeError). */

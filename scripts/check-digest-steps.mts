@@ -46,7 +46,12 @@ const GROUPS: { last: string; day: number; older: number }[] = [
 ];
 for (const group of GROUPS) {
   const names = NEW_GUEST.slice(0, NEW_GUEST.indexOf(group.last) + 1);
-  for (let i = 0; i < group.day; i += 1) visit(names, NOW - 3 * HOUR);
+  for (let i = 0; i < group.day; i += 1) {
+    const id = `visit-${n + 1}`;
+    visit(names, NOW - 3 * HOUR);
+    // "One field first": the name + who screen after the code is the same event with detail.fields = name_who (only the last 24 h here, so the 30-day column shows it too).
+    if (names.includes("ob_apps")) events.push({ created_at: iso(NOW - 3 * HOUR + 150_000), event: "ob_basics_done", session_id: id, variant: "noswipe", utm_campaign: null, dedupe_key: null, detail: { flow: "age_first", fields: "name_who" } });
+  }
   for (let i = 0; i < group.older; i += 1) visit(names, NOW - (2 + (i % 27)) * DAY);
 }
 // A member coming back to the pay screen: counts as opened and pay screen, never as the guest-only steps.
@@ -162,11 +167,12 @@ assert.equal(text, [
   "Get started clicks: 16 (30d 96)",
   "Confirmed signups (first email confirmation): 3 (30d 31)",
   "Onboarding opened: 14 (30d 89)",
-  "· Basics accepted: 9 (30d 61)",
+  "· First screen accepted (birthday): 9 (30d 61)",
   "· Email screen (guests): 9 (30d 61)",
   "· Code sent (guests): 6 (30d 41)",
   "· Code accepted (guests): 4 (30d 30)",
   "· Signed in with code: 4 (30d 30)",
+  "· Name + who accepted (after the code): 4 (30d 4)",
   "· Apps screen: 4 (30d 30)",
   "· About screen: 3 (30d 24)",
   "· Type screen: 3 (30d 22)",
