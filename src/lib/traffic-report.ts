@@ -39,8 +39,8 @@ export type TrafficEvent = {
   country?: string | null;
   /** human / suspect / bot (supabase/2026-11-22-session-quality.sql); null on rows from before it. */
   quality?: string | null;
-  /** Whitelisted detail (only the reason of an ob_code_error is read here). */
-  detail?: { reason?: unknown } | null;
+  /** Whitelisted detail (the reason of an ob_code_error, the screen of an ob_basics_done). */
+  detail?: { reason?: unknown; fields?: unknown; flow?: unknown } | null;
 };
 
 export type Session = {
@@ -133,7 +133,7 @@ export function buildTrafficModel(events: TrafficEvent[], allReservations: Reser
     else if (e.event === "reserve_step_2") s.step2 = true;
     else if (e.event === "reserve_step_3") s.step3 = true;
     else if (e.event === "onboarding_complete") s.done = true;
-    const screen = stepOf(e.event);
+    const screen = stepOf(e.event, e.detail);
     if (screen) s.screens.add(screen);
     if (e.event === "ob_code_resend") s.codeResend = true;
     if (e.event === "ob_code_error") s.codeErrors.add(isCodeErrorReason(e.detail?.reason) ? e.detail.reason : "unknown");

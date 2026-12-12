@@ -27,6 +27,8 @@ const DAY = 24 * 60 * 60 * 1000;
 type EventRow = Partial<Pick<QualityEvent, "device" | "quality" | "utm_source" | "referrer_host" | "in_app_source" | "landing_path" | "country">> & { created_at: string; event: string; session_id: string | null; variant: string | null; utm_campaign: string | null; dedupe_key: string | null;
   /** Signed-in account behind the event; absent/null for guests and for rows from before the account link. */
   user_id?: string | null; account_internal?: boolean | null;
+  /** Whitelisted detail (supabase/2026-11-20-checkout-forensics.sql); only the screen of an ob_basics_done is read. */
+  detail?: { fields?: unknown } | null;
 };
 type ReservationRow = {
   created_at: string; email: string; status: string; paid_at: string | null;
@@ -124,7 +126,7 @@ export async function getRealFunnel(supabase: SupabaseClient, sinceDays: number 
 }
 
 // The quality columns exist only after supabase/2026-11-22-session-quality.sql (quality) and 2026-11-03 / 2026-11-21 (traffic).
-const QUALITY_EVENT_COLUMNS = [`${EVENT_COLUMNS}, device, country, utm_source, referrer_host, in_app_source, landing_path, quality, ${ACCOUNT_COLUMNS}`, `${EVENT_COLUMNS}, device, country, utm_source, referrer_host, in_app_source, landing_path, quality`, `${EVENT_COLUMNS}, device, country, utm_source, referrer_host, landing_path`];
+const QUALITY_EVENT_COLUMNS = [`${EVENT_COLUMNS}, device, country, utm_source, referrer_host, in_app_source, landing_path, quality, ${ACCOUNT_COLUMNS}, detail`, `${EVENT_COLUMNS}, device, country, utm_source, referrer_host, in_app_source, landing_path, quality, ${ACCOUNT_COLUMNS}`, `${EVENT_COLUMNS}, device, country, utm_source, referrer_host, in_app_source, landing_path, quality`, `${EVENT_COLUMNS}, device, country, utm_source, referrer_host, landing_path`];
 
 async function fetchEventsWithQuality(supabase: SupabaseClient, since: string | null): Promise<EventRow[]> {
   for (const columns of QUALITY_EVENT_COLUMNS) {
@@ -223,7 +225,7 @@ export function computeRealFunnel(allEvents: EventRow[], allReservations: Reserv
     if (e.event === "get_started") s.getStarted = true;
     if (e.event === "reserve_start") s.started = true;
     if (e.event === "onboarding_complete") s.done = true;
-    const step = stepOf(e.event);
+    const step = stepOf(e.event, e.detail);
     if (step) s.steps.add(step);
   }
 

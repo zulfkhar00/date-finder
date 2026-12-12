@@ -68,7 +68,7 @@ export async function saveStep(step: StepName, payload: unknown, stepIndex?: num
  * those answers are saved here, once, and only onto a brand-new profile: an existing account's
  * answers are never overwritten.
  */
-export async function adoptGuestAnswers(input: { firstName: string; birthday: string; gender: string; interestedIn: string[] }, browserTimezone?: string): Promise<ActionResult> {
+export async function adoptGuestAnswers(input: { firstName: string; birthday: string; gender: string; interestedIn: string[] }, browserTimezone?: string, skipNameWho?: boolean): Promise<ActionResult> {
   const c = await ctx();
   if (!c) return UNAUTH;
   const { sb, user } = c;
@@ -77,7 +77,9 @@ export async function adoptGuestAnswers(input: { firstName: string; birthday: st
   const name = stepSchemas.name.safeParse({ firstName: input.firstName });
   const birthday = stepSchemas.birthday.safeParse({ birthday: input.birthday });
   const who = stepSchemas.who.safeParse({ gender: input.gender, interestedIn: input.interestedIn });
-  const patch: Record<string, unknown> = { onboarding_step: 1, updated_at: new Date().toISOString() };
+  // Next screen: the name + who one (1), unless they were already answered (an old-flow guest, told by the browser or by what came with the answers).
+  const answeredNameWho = Boolean((name.success && name.data.firstName) || (who.success && (who.data.gender || who.data.interestedIn.length > 0)));
+  const patch: Record<string, unknown> = { onboarding_step: skipNameWho === true || answeredNameWho ? 2 : 1, updated_at: new Date().toISOString() };
   const zone = normalizeTimezone(browserTimezone);
   if (zone && !row.timezone) patch.timezone = zone;
   if (name.success && name.data.firstName) patch.first_name = name.data.firstName;
@@ -97,7 +99,23 @@ async function rememberTimezone(sb: SupabaseClient, userId: string, browserTimez
   await sb.from("profiles").update({ timezone: zone }).eq("user_id", userId).is("timezone", null);
 }
 
-/** The one-screen basics (name, birthday, who): one check, one write, then on to the next step. */
+/** The name + who screen that follows the email code (the birthday was saved before): one check, one write, then on to the next step. */
+export async function saveNameWho(input: { firstName: string; gender: string; interestedIn: string[] }, stepIndex: number): Promise<ActionResult> {
+  const c = await ctx();
+  if (!c) return UNAUTH;
+  const name = stepSchemas.name.safeParse({ firstName: input.firstName });
+  const who = stepSchemas.who.safeParse({ gender: input.gender, interestedIn: input.interestedIn });
+  if (!name.success) return { ok: false, error: name.error.issues[0]?.message ?? "Check your answers." };
+  if (!who.success) return { ok: false, error: who.error.issues[0]?.message ?? "Check your answers." };
+  const { sb, user } = c;
+  const { error } = await sb.from("profiles").update({ first_name: name.data.firstName || null, gender: who.data.gender || null, interested_in: who.data.interestedIn, updated_at: new Date().toISOString() }).eq("user_id", user.id);
+  if (error) return DB_ERR;
+  if (Number.isInteger(stepIndex) && stepIndex >= 0 && stepIndex <= 7) await sb.from("profiles").update({ onboarding_step: stepIndex }).eq("user_id", user.id).lt("onboarding_step", stepIndex);
+  revalidatePath("/profile");
+  return { ok: true };
+}
+
+/** Name, birthday and who in one write (a member who is still on the first screen saves it with whatever their draft holds): one check, one write, then on to the next step. */
 export async function saveBasics(input: { firstName: string; birthday: string; gender: string; interestedIn: string[] }, stepIndex: number, browserTimezone?: string): Promise<ActionResult> {
   const c = await ctx();
   if (!c) return UNAUTH;
@@ -111,7 +129,7 @@ export async function saveBasics(input: { firstName: string; birthday: string; g
   const { error } = await sb.from("profiles").update({ first_name: name.data.firstName || null, birthday: birthday.data.birthday || null, gender: who.data.gender || null, interested_in: who.data.interestedIn, updated_at: new Date().toISOString() }).eq("user_id", user.id);
   if (error) return DB_ERR;
   await rememberTimezone(sb, user.id, browserTimezone);
-  if (Number.isInteger(stepIndex) && stepIndex >= 0 && stepIndex <= 6) await sb.from("profiles").update({ onboarding_step: stepIndex }).eq("user_id", user.id).lt("onboarding_step", stepIndex);
+  if (Number.isInteger(stepIndex) && stepIndex >= 0 && stepIndex <= 7) await sb.from("profiles").update({ onboarding_step: stepIndex }).eq("user_id", user.id).lt("onboarding_step", stepIndex);
   revalidatePath("/profile");
   return { ok: true };
 }
@@ -120,7 +138,7 @@ export async function saveBasics(input: { firstName: string; birthday: string; g
 export async function advanceStep(stepIndex: number): Promise<ActionResult> {
   const c = await ctx();
   if (!c) return UNAUTH;
-  if (!Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex > 6) return DB_ERR;
+  if (!Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex > 7) return DB_ERR;
   await c.sb.from("profiles").update({ onboarding_step: stepIndex }).eq("user_id", c.user.id).lt("onboarding_step", stepIndex);
   return { ok: true };
 }

@@ -170,7 +170,7 @@ export type TrackOptions = {
   /** Stripe Checkout Session id: required for the checkout_* / payment_* events. */
   checkoutId?: string;
   /** Whitelisted checkout detail; the server re-validates and drops anything else. */
-  detail?: { code?: string; type?: string; paymentMethod?: string; reason?: string; seconds?: number };
+  detail?: { code?: string; type?: string; paymentMethod?: string; reason?: string; seconds?: number; flow?: string; fields?: string };
   /** Extra part of the once-per-session key (e.g. the reason of a refused code), so each reason records once. */
   onceKey?: string;
   /** Prefer navigator.sendBeacon (survives the page going away); falls back to fetch keepalive. */
@@ -221,6 +221,8 @@ export function trackEvent(event: ClientEventName, options: TrackOptions = {}) {
       ...(options.checkoutId ? { checkoutId: options.checkoutId, detail: options.detail } : {}),
       // The one non-checkout detail: the reason token of a refused code (the server keeps nothing else).
       ...(!options.checkoutId && event === "ob_code_error" && options.detail?.reason ? { detail: { reason: options.detail.reason } } : {}),
+      // And the flow tokens of the first answers (which flow, which screen). The server keeps only known tokens.
+      ...(!options.checkoutId && event === "ob_basics_done" && options.detail?.flow ? { detail: { flow: options.detail.flow, fields: options.detail.fields } } : {}),
       ...(signals.length ? { signals } : {}),
       ...landing
     });

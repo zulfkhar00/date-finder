@@ -20,20 +20,23 @@ export function ageForCheckout(birthday: string, now = new Date()): number | und
 }
 
 export const GUEST_KEY = "ns_ob_guest";
-export type GuestSaved = { d: Draft; step: number };
+/** Marks answers kept by the "one field first" flow (the first screen asks only the birthday). Answers without it come from the old one-screen basics. */
+export const AGE_FIRST = "age_first";
+export type GuestSaved = { d: Draft; step: number; flow?: typeof AGE_FIRST };
 
 /** Reads what a guest typed before the email code. Anything that is not the expected shape is ignored. */
 export function parseGuestSaved(raw: string | null): GuestSaved | null {
   if (!raw) return null;
   try {
-    const v = JSON.parse(raw) as { d?: Partial<Draft>; step?: unknown } | null;
+    const v = JSON.parse(raw) as { d?: Partial<Draft>; step?: unknown; flow?: unknown } | null;
     const d = v?.d;
     if (!d || typeof d !== "object") return null;
     const str = (x: unknown) => (typeof x === "string" ? x : "");
     const list = (x: unknown) => (Array.isArray(x) ? x.filter((i): i is string => typeof i === "string") : []);
     return {
       d: { ...(d as Draft), firstName: str(d.firstName), birthday: str(d.birthday), gender: str(d.gender), interestedIn: list(d.interestedIn) },
-      step: typeof v?.step === "number" && Number.isFinite(v.step) ? v.step : 0
+      step: typeof v?.step === "number" && Number.isFinite(v.step) ? v.step : 0,
+      ...(v?.flow === AGE_FIRST ? { flow: AGE_FIRST } : {})
     };
   } catch { return null; }
 }
@@ -63,6 +66,16 @@ export function mergeGuestBasics(current: Draft, saved: GuestSaved | null): Draf
   return { ...current, ...basicsOf(saved.d) };
 }
 
+/**
+ * Whether the name + who screen (right after the email code) is already answered for this guest: they typed a name or
+ * picked something (the old first screen asked for them), or their answers come from the old flow (no marker), which
+ * showed those fields and let them be left blank. Either way they are not asked again.
+ */
+export function guestAnsweredNameWho(saved: GuestSaved): boolean {
+  const { d } = saved;
+  return saved.flow !== AGE_FIRST || d.firstName.trim() !== "" || Boolean(d.gender) || d.interestedIn.length > 0;
+}
+
 /** Heading and line for the email-code screen. Once the code is on its way the screen has to say so: a heading that still asks for the email reads as if nothing happened. */
 export function accountCopy(codeSent: boolean): { title: string; sub: string } {
   return codeSent
@@ -70,7 +83,7 @@ export function accountCopy(codeSent: boolean): { title: string; sub: string } {
     : { title: "Where should we send your code?", sub: "Nice. Your answers are ready. Enter your email to save your profile. No password, just a code." };
 }
 
-/** Label for the main button. The basics screen never says "Skip": the birthday is required there, so Skip would only show an error. */
+/** Label for the main button. The first screen never says "Skip": the birthday is required there, so Skip would only show an error. */
 export function primaryLabel(key: string, blank: boolean): string {
   if (key === "consent") return "Create my profiles";
   return blank && key !== "basics" ? "Skip for now" : "Continue";

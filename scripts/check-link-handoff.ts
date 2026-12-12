@@ -46,6 +46,7 @@ assert.deepEqual(stored(asked().local), { email: "sam@example.test", sid: SID, a
   assert.equal(receiveHandoff(link, local, "Sam@Example.test", true, T + 60_000), SID, "same address, any capitals");
   const got = parseGuestSaved(link.getItem(GUEST_KEY));
   assert.equal(got?.step, 1);
+  assert.equal(got?.flow, "age_first", "the link's tab is a new-flow guest (answers with a name still skip name + who)");
   assert.deepEqual(got?.d, { ...blank, ...basics }, "a whole draft, with only the first answers filled");
   assert.equal(local.getItem(HANDOFF_KEY), null, "removed once adopted");
   assert.equal(receiveHandoff(new Mem(), local, "sam@example.test", true, T + 61_000), null);

@@ -15,7 +15,7 @@ type FunnelEvent = {
   /** First-touch source/medium/campaign/landing (supabase/2026-11-21-first-touch.sql); sent on checkout_created and paid. */
   firstTouch?: FirstTouch | null;
   /** Checkout diagnostics (supabase/2026-11-20-checkout-forensics.sql): short whitelisted tokens only. */
-  detail?: CheckoutDetail;
+  detail?: CheckoutDetail | { reason: string } | { flow: string; fields: string };
   /** Signed-in account behind the event (supabase/2026-11-22-funnel-account-link.sql). Never an email. */
   account?: { userId: string; internal: boolean } | null;
   /** When set, a repeated insert with the same key is ignored (e.g. Stripe webhook retries, double fires). */
