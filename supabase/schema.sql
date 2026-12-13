@@ -72,7 +72,8 @@ begin
   end if;
 
   update public.waitlist_counter
-  set last_position = last_position + 1
+  -- Never hand out a position at or below one already issued, even if the counter fell behind (manual edits).
+  set last_position = greatest(last_position, (select coalesce(max(queue_position), 0) from public.reservations)) + 1
   where id = true
   returning last_position into v_position;
 

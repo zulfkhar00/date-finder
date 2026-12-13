@@ -28,7 +28,7 @@ async function completeSession(session: Stripe.Checkout.Session, event: Stripe.E
     p_session_id: session.id,
     p_payment_intent_id: session.payment_intent
   });
-  if (error) throw error;
+  if (error) throw error; // logged with code/message/details/hint by the handler below
   const firstDelivery = await recordPaidEvent(supabase, session.id);
   // Paid from outside PAID_COUNTRIES: flag the reservation for a human (never an automatic refund). Never throws.
   const countryReview = await reviewPaidCountry(supabase, id.data, session);
@@ -77,6 +77,16 @@ async function recordCheckoutDiagnostics(event: Stripe.Event): Promise<void> {
   } catch (error) {
     console.error("Checkout diagnostics failed", event.id, error instanceof Error ? error.name : "unknown error");
   }
+}
+
+/** Loggable fields of a thrown value: Error, Supabase/Postgres error object, or anything else. No payloads. */
+function describeError(error: unknown): unknown {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object") {
+    const { code, message, details, hint } = error as Record<string, unknown>;
+    return { code, message, details, hint };
+  }
+  return "unknown error";
 }
 
 function modeTag(event: Stripe.Event): string {
@@ -151,7 +161,7 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ received: true });
   } catch (error) {
-    console.error("Webhook processing failed", event.id, error instanceof Error ? error.message : "unknown error");
+    console.error("Webhook processing failed", event.id, describeError(error));
     notifyOpsError("POST /api/stripe/webhook 500", `${event.type}: ${errorMessage(error)}`);
     return NextResponse.json({ error: "Webhook processing failed" }, { status: 500 });
   }
