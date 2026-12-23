@@ -1,6 +1,7 @@
 // Anonymous click counter: page paths, the allowlists (labels, hosts, routes, sitemap pages), body cleaning and caps, the
-// Supabase calls against a stand-in client, the real /api/ui route (opt-outs before anything is read, size cap, rate limit,
-// logs carry no body), the admin card's wording, the SQL file's grants and the privacy copy. No network.
+// Supabase calls against a stand-in client, the /api/ui handler in lib/ui-route.ts (opt-outs before anything is read, size cap,
+// rate limit, our own accounts, logs carry no body; the route file itself pulls in next/navigation through the session code, so
+// it is checked as source), the admin card's wording, the SQL file's grants and the privacy copy. No network.
 // Run with: node --conditions=react-server --import tsx scripts/check-ui-clicks.mts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -9,10 +10,10 @@ import { isPrivatePath } from "../src/lib/analytics";
 import { UI_HOSTS, UI_LABELS, UI_ROUTES } from "../src/lib/ui-labels";
 import { MAX_N, OTHER, clickLabel, normLabel, pagePath } from "../src/lib/ui-target";
 import { UiClicksError, cleanClicks, knownPage, recordClicks, safeTarget, schemaMissing, topClicks } from "../src/lib/ui-clicks";
+import { createUiPost } from "../src/lib/ui-route";
 import sitemap from "../src/app/sitemap";
 
 for (const k of ["SUPABASE_URL", "SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY", "SITE_URL"]) delete process.env[k];
-const route = await import("../src/app/api/ui/route");
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const label = UI_LABELS.find((l) => /^[A-Z][a-z]+ [a-z]+$/.test(l)) ?? UI_LABELS[0];
@@ -138,7 +139,21 @@ function fakeClient(result: { data?: unknown; error?: { code?: string; message?:
 }
 
 // ---------- the route ----------
-assert.equal((route as Record<string, unknown>).GET, undefined, "POST only");
+const routeSrc = read("../src/app/api/ui/route.ts");
+assert.ok(!/export\s+(?:async\s+)?(?:const|function)\s+(?:GET|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/.test(routeSrc), "POST only");
+assert.ok(routeSrc.includes("export const POST = createUiPost("), "the route is the handler below");
+assert.ok(routeSrc.includes("(await accountFromRequest(request))?.internal === true"), "the route asks for our own accounts");
+assert.ok(routeSrc.includes("admin: getSupabaseAdmin"), "the route stores with the service-role client");
+// Our own account: a header only this check sends. A lookup that throws stands for a broken session store.
+const POST = createUiPost({
+  internalAccount: async (request) => {
+    if (request.headers.get("x-check-account") === "broken") throw new Error("session store down");
+    return request.headers.get("x-check-account") === "ours";
+  },
+  admin: () => {
+    throw new Error("no Supabase settings"); // what getSupabaseAdmin() does without its env
+  }
+});
 const BROWSER = {
   "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
   "accept-language": "en-US,en;q=0.9",
@@ -152,7 +167,7 @@ async function post(text: string, headers: Record<string, string> = {}) {
   console.error = (...a: unknown[]) => { logs.push(a); };
   console.warn = (...a: unknown[]) => { logs.push(a); };
   try {
-    const res = await route.POST(new Request("https://www.noswipe.app/api/ui", { method: "POST", body: text, headers: { ...BROWSER, ...headers } }));
+    const res = await POST(new Request("https://www.noswipe.app/api/ui", { method: "POST", body: text, headers: { ...BROWSER, ...headers } }));
     assert.equal(res.status, 204, "always 204");
     assert.equal(await res.text(), "");
   } finally {
@@ -174,7 +189,9 @@ for (const [why, text, headers] of [
   ["a declared oversize body", body, { "content-length": "20000" }],
   ["an oversize body without a length", JSON.stringify({ items: [one], pad: "x".repeat(20_000) }), {}],
   ["broken JSON", "{", {}],
-  ["nothing countable", JSON.stringify({ items: [{ ...one, page: "/home" }] }), {}]
+  ["nothing countable", JSON.stringify({ items: [{ ...one, page: "/home" }] }), {}],
+  ["our own account", body, { "x-check-account": "ours" }],
+  ["an account lookup that fails", body, { "x-check-account": "broken" }]
 ] as const) {
   assert.equal(stored(await post(text, { "x-forwarded-for": "198.51.100.2", ...headers })), false, `${why}: nothing stored`);
 }
@@ -183,11 +200,11 @@ for (let i = 0; i < 61; i++) if (stored(await post(body, { "x-forwarded-for": "1
 assert.equal(attempts, 60, "60 batches an hour per address");
 assert.ok(stored(await post(body, { "x-forwarded-for": "198.51.100.4" })), "other addresses are not limited");
 
-const routeSrc = read("../src/app/api/ui/route.ts");
-const at = (s: string) => { const i = routeSrc.indexOf(s); assert.ok(i > 0, s); return i; };
+const handlerSrc = read("../src/lib/ui-route.ts");
+const at = (s: string) => { const i = handlerSrc.indexOf(s); assert.ok(i > 0, s); return i; };
 assert.ok(at('h.get("dnt")') < at("readCapped(request"), "opt-outs are checked before the body is read");
-assert.ok(at("rateLimited(clientKey") < at("recordClicks(getSupabaseAdmin()"));
-assert.ok(at("accountFromRequest(request)") < at("recordClicks(getSupabaseAdmin()"), "our own accounts are never counted");
+assert.ok(at("rateLimited(clientKey") < at("recordClicks(deps.admin()"));
+assert.ok(at("deps.internalAccount(request)") < at("recordClicks(deps.admin()"), "our own accounts are never counted");
 
 // ---------- tracker ----------
 const tracker = read("../src/components/ui-track.tsx");
