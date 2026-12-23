@@ -11,7 +11,11 @@ import { UI_HOSTS, UI_LABELS, UI_ROUTES } from "../src/lib/ui-labels";
 import { MAX_N, OTHER, clickLabel, normLabel, pagePath } from "../src/lib/ui-target";
 import { UiClicksError, cleanClicks, knownPage, recordClicks, safeTarget, schemaMissing, topClicks } from "../src/lib/ui-clicks";
 import { createUiPost } from "../src/lib/ui-route";
-import sitemap from "../src/app/sitemap";
+import sitemapExport from "../src/app/sitemap";
+
+// tsx loads src files as CommonJS under this .mts, so a default import can arrive as the whole module object.
+const sitemap: typeof sitemapExport =
+  typeof sitemapExport === "function" ? sitemapExport : (sitemapExport as unknown as { default: typeof sitemapExport }).default;
 
 for (const k of ["SUPABASE_URL", "SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY", "SITE_URL"]) delete process.env[k];
 
@@ -202,7 +206,7 @@ assert.ok(stored(await post(body, { "x-forwarded-for": "198.51.100.4" })), "othe
 
 const handlerSrc = read("../src/lib/ui-route.ts");
 const at = (s: string) => { const i = handlerSrc.indexOf(s); assert.ok(i > 0, s); return i; };
-assert.ok(at('h.get("dnt")') < at("readCapped(request"), "opt-outs are checked before the body is read");
+assert.ok(at('h.get("dnt")') < at("readCapped(request, MAX_BODY)"), "opt-outs are checked before the body is read");
 assert.ok(at("rateLimited(clientKey") < at("recordClicks(deps.admin()"));
 assert.ok(at("deps.internalAccount(request)") < at("recordClicks(deps.admin()"), "our own accounts are never counted");
 
