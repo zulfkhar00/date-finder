@@ -14,6 +14,9 @@ import { getTrafficPage, type SourceWindow, type TrafficPageData } from "./data"
 import { HeroExperimentSection } from "./hero-experiment-section";
 import { SourcesSection } from "./sources-section";
 import styles from "../admin.module.css";
+import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { topClicks, type ClickTotals } from "@/lib/ui-clicks";
+import { ClicksSection } from "./clicks-section";
 
 const RANGES: Record<RangeKey, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days", all: "All time" };
 const MIGRATION = "supabase/2026-11-03-traffic.sql";
@@ -28,6 +31,7 @@ export default async function AdminTrafficPage({ searchParams }: { searchParams:
   const includeSuspect = params.suspect === "1";
   const range: RangeKey = typeof rangeParam === "string" && Object.hasOwn(RANGES, rangeParam) ? (rangeParam as RangeKey) : "7d";
 
+  const clicksLoad = loadClicks();
   let data: TrafficPageData | null = null;
   let problem = false;
   try {
@@ -55,6 +59,7 @@ export default async function AdminTrafficPage({ searchParams }: { searchParams:
 
       {problem ? <QueryErrorNotice /> : null}
       {data ? <TrafficBody data={data} range={range} /> : null}
+      <ClicksSection data={await clicksLoad} />
     </main>
   );
 }
@@ -65,6 +70,16 @@ function trafficHref({ range, includeSuspect }: { range: RangeKey; includeSuspec
   if (includeSuspect) q.set("suspect", "1");
   const qs = q.toString();
   return `/admin/traffic${qs ? `?${qs}` : ""}`;
+}
+
+/** Click counts load next to the traffic queries; a failure here never breaks the rest of the page. */
+async function loadClicks(): Promise<ClickTotals> {
+  try {
+    return await topClicks(getSupabaseAdmin());
+  } catch {
+    console.error("Admin query failed", "ui_clicks", "exception");
+    return { state: "error", rows: [] };
+  }
 }
 
 function TrafficBody({ data, range }: { data: TrafficPageData; range: RangeKey }) {

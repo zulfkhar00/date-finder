@@ -148,7 +148,7 @@ const QA_KEY = "ns_qa";
  * internal; ?internal=0 turns it back on as a normal visitor. Internal browsers still send funnel
  * events, under a probe session id (see getFunnelSessionId), so they never count as real users.
  */
-function isInternalBrowser(): boolean {
+export function isInternalBrowser(): boolean {
   try {
     // QA preview of the home hero test (?v=a or ?v=b): this tab session is a probe, so it is never counted.
     const preview = new URLSearchParams(window.location.search).get("v");
