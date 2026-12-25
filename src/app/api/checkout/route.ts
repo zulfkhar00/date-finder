@@ -70,8 +70,13 @@ export async function POST(request: Request) {
     },
     retrieve: (sessionId) => stripe.checkout.sessions.retrieve(sessionId),
     markExpired: async (id) => { await supabase.from("reservations").update({ status: "expired" }).eq("id", id).eq("status", "pending"); },
+    expire: (sessionId) => stripe.checkout.sessions.expire(sessionId),
     respond: (session) => checkoutResponse(session, presentation)
-  }, input.email);
+  }, input.email, typeof record.replaceSessionId === "string" ? record.replaceSessionId : null);
+  if (reuse.kind === "unknown") {
+    notifyOpsError("POST /api/checkout 502", "could not check or close an earlier checkout; no second one opened");
+    return NextResponse.json({ error: CHECKOUT_UNAVAILABLE_COPY, code: CHECKOUT_UNAVAILABLE_CODE }, { status: 502, headers: { "Cache-Control": "no-store" } });
+  }
   if (reuse.kind === "reuse") return NextResponse.json(reuse.response, { headers: { "Cache-Control": "no-store" } });
   if (reuse.kind === "paid") return NextResponse.json({ error: "Your payment already went through. Refresh the page to see it." }, { status: 409 });
 
@@ -113,7 +118,8 @@ export async function POST(request: Request) {
   }
 
   // Test addresses (example.test, *test*@) never ping the founders' group.
-  if (!internalEmailReason(input.email)) notifyOps("signups", signupText(input.city, input.email, onboarding));
+  // Replacing a session that would not load is not a new signup.
+  if (!reuse.replaced && !internalEmailReason(input.email)) notifyOps("signups", signupText(input.city, input.email, onboarding));
 
   try {
     const session = await stripe.checkout.sessions.create({

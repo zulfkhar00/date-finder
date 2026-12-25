@@ -57,3 +57,8 @@ export function decideRun(used: { runsToday: number; tokensToday: number; userRe
 export function backoffMs(failedAttempts: number): number {
   return failedAttempts <= 1 ? 2000 : 6000;
 }
+
+/** True while a pack is waiting for the next day because a daily cap was reached: nothing is being written. */
+export function isQueuedForCap(row: { status: string; last_error: string | null; next_attempt_at: string | null }, now: Date): boolean {
+  return row.status === "pending" && row.last_error === "cap" && row.next_attempt_at !== null && Date.parse(row.next_attempt_at) > now.getTime();
+}
