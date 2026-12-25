@@ -8,6 +8,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { internalEmailReason } from "@/lib/internal-traffic";
 import { firstTouchColumns, parseFirstTouch, trafficFromRequest } from "@/lib/traffic";
 import { reuseOpenCheckout } from "@/lib/checkout-reuse";
+import { CHECKOUT_UNAVAILABLE_CODE, CHECKOUT_UNAVAILABLE_COPY } from "@/lib/checkout-unavailable";
 import { CHECKOUT_LINE_ITEM, checkoutPresentation, checkoutResponse } from "@/lib/checkout-presentation";
 import { paidAccessFor } from "@/lib/paid-access";
 import { COUNTRY_BLOCKED_CODE, COUNTRY_BLOCKED_COPY } from "@/lib/paid-countries";
@@ -39,7 +40,7 @@ export async function POST(request: Request) {
     stripe = getStripe(); supabase = getSupabaseAdmin(); siteUrl = getSiteUrl();
   } catch (error) {
     notifyOpsError("POST /api/checkout 503", errorMessage(error));
-    return NextResponse.json({ error: "Reservations are temporarily unavailable. Please try again later." }, { status: 503 });
+    return NextResponse.json({ error: CHECKOUT_UNAVAILABLE_COPY, code: CHECKOUT_UNAVAILABLE_CODE }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 
   // Attribution is best-effort: invalid or missing values never block checkout.
@@ -149,7 +150,7 @@ export async function POST(request: Request) {
     console.error("Checkout creation failed", error instanceof Error ? error.message : "unknown error");
     notifyOpsError("POST /api/checkout 502", `checkout creation failed: ${errorMessage(error)}`);
     await supabase.from("reservations").update({ status: "expired" }).eq("id", reservation.id).eq("status", "pending");
-    return NextResponse.json({ error: "Checkout could not open. You have not been charged. Please try again." }, { status: 502 });
+    return NextResponse.json({ error: CHECKOUT_UNAVAILABLE_COPY, code: CHECKOUT_UNAVAILABLE_CODE }, { status: 502, headers: { "Cache-Control": "no-store" } });
   }
 }
 

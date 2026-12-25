@@ -79,7 +79,7 @@ export function HomeView({ name, apps, chats, upcoming, needsYou, matchesThisWee
 
       {quiet && !base ? (
         <div style={{ marginTop: 18 }}>
-          {packNode ? <>{packNode}{gaps.length ? <NextGaps gaps={gaps} /> : null}</> : <NextSteps apps={apps} gaps={gaps} />}
+          {packNode ? <><div id="starter-pack">{packNode}</div>{gaps.length ? <NextGaps gaps={gaps} /> : null}</> : <NextSteps apps={apps} gaps={gaps} />}
         </div>
       ) : null}
 
