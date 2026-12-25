@@ -164,6 +164,20 @@ assert.equal(of(12).quality, "human", "a paid session is never hidden by a doubt
 assert.equal(of(13).quality, "suspect");
 assert.ok(UNENGAGED_GRACE_MS >= 30 * 60_000);
 
+// ---------- The country notice fires by itself, so it is not a sign of a person ----------
+const notice = (i: number, extra: Partial<TrafficEvent> = {}) => [ev(i, "page_view", { ...direct, device: "desktop", country: "CN", ...extra }), ev(i, "checkout_blocked_country", { device: "desktop" })];
+const bq2 = sessionQualities([
+  ...notice(20),                                                                                  // direct, one page, notice only
+  ...notice(21, { utm_source: "google" }),                                                        // came from somewhere: a person's bounce
+  ...notice(22, { referrer_host: "l.instagram.com" }),
+  ...notice(23), ev(23, "get_started", { device: "desktop" }),                                    // blocked but clicked: a person
+  ...notice(24), ev(24, "page_view", { ...direct }, T0 + 40_000),                                 // blocked but read a second page
+  ...notice(25), ev(25, "reserve_step_2", { device: "desktop" }),                                 // blocked and filled in the form
+  ev(26, "page_view", { ...direct }, NOW - 60_000), ev(26, "checkout_blocked_country", {}, NOW - 59_000) // still on the page
+], NOW);
+assert.equal(bq2.get(sid(20))!.quality, "suspect"); assert.deepEqual(bq2.get(sid(20))!.reasons, ["unengaged_direct"]);
+for (const i of [21, 22, 23, 24, 25, 26]) assert.equal(bq2.get(sid(i))!.quality, "human", `real visit ${i} stays counted`);
+
 // ---------- Filter summary + sentence ----------
 const off = summariseFiltered(q, { includeSuspect: false });
 assert.equal(off.bot, 1);

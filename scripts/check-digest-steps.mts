@@ -191,6 +191,7 @@ assert.equal(text, [
   "· Closed without paying: 1 (30d 3)",
   "Paid $1: 0 (30d 1)",
   "Paid by ref: none",
+  "Left out as automated or unclear: 1 bot, 0 suspect (30d 1 bot, 0 suspect)",
   "Excluded (30d): 0 founder, 0 test email, 0 Stripe test checkouts, 4 internal sessions"
 ].join("\n"));
 

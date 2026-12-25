@@ -7,7 +7,7 @@
 //     request came from. Decided once, when the event arrives, and stored on funnel_events.quality.
 //     "bot" is certain enough to also store device = 'bot' (which every report already drops).
 //     "suspect" is a doubt, not a verdict: it stays in the table and an admin toggle brings it back.
-//  2. Behaviour (sessionQualities): a visit that has exactly one page_view, nothing else and no dwell
+//  2. Behaviour (sessionQualities): a direct visit that has exactly one page_view and nothing a person did
 //     is "unengaged"; a visit that loads many pages in a few seconds and never does anything a person does
 //     (no get_started, no form step) is a "page burst" crawler. Neither can be known at insert time, so
 //     both are derived when the numbers are read.
@@ -199,8 +199,11 @@ export function escalateWithClientSignals(current: Quality, requestReasons: read
 
 // ---------- Session ----------
 
-/** A single page_view with nothing else and less than this between first and last event is "unengaged". */
-export const UNENGAGED_DWELL_MS = 2_000;
+/**
+ * The country notice fires by itself on page load for visitors outside PAID_COUNTRIES, so it says nothing about
+ * whether anyone is there: a single page_view is "unengaged" with or without it.
+ */
+const COUNTRY_NOTICE_EVENT = "checkout_blocked_country";
 /** A visit this young may still be about to do something: never called unengaged yet. */
 export const UNENGAGED_GRACE_MS = 30 * 60_000;
 
@@ -214,7 +217,7 @@ export const BURST_WINDOW_MS = 90_000;
 /** Onboarding opened this soon after the first page of the visit counts as the "instant open" timing signal (weak, never alone). */
 export const INSTANT_OPEN_MS = 25_000;
 /** Events a page load fires by itself (reserve_start on /onboarding, the country notice). Anything else is a person acting. */
-const PASSIVE_EVENTS = new Set(["page_view", "reserve_start", "checkout_blocked_country"]);
+const PASSIVE_EVENTS = new Set(["page_view", "reserve_start", COUNTRY_NOTICE_EVENT]);
 
 export type QualityEvent = {
   created_at: string;
@@ -240,17 +243,18 @@ const REACHED_PAID = new Set(["paid"]);
  * suspect (money is never hidden by a doubt); only a certain bot is dropped. An unpaid checkout from a suspect session is filtered.
  */
 export function sessionQualities(events: readonly QualityEvent[], nowMs: number): Map<string, SessionQuality> {
-  type Acc = { first: number; last: number; n: number; pageViews: number; active: boolean; checkout: boolean; captured: boolean; sourced: boolean; stored: Quality; deviceBot: boolean; storedBot: boolean; firstView: number | null; started: number | null; desktop: boolean };
+  type Acc = { first: number; last: number; n: number; notices: number; pageViews: number; active: boolean; checkout: boolean; captured: boolean; sourced: boolean; stored: Quality; deviceBot: boolean; storedBot: boolean; firstView: number | null; started: number | null; desktop: boolean };
   const acc = new Map<string, Acc>();
   for (const e of events) {
     if (!e.session_id) continue;
     const at = Date.parse(e.created_at);
     if (Number.isNaN(at)) continue;
     let a = acc.get(e.session_id);
-    if (!a) { a = { first: at, last: at, n: 0, pageViews: 0, active: false, checkout: false, captured: false, sourced: false, stored: "human", deviceBot: false, storedBot: false, firstView: null, started: null, desktop: false }; acc.set(e.session_id, a); }
+    if (!a) { a = { first: at, last: at, n: 0, notices: 0, pageViews: 0, active: false, checkout: false, captured: false, sourced: false, stored: "human", deviceBot: false, storedBot: false, firstView: null, started: null, desktop: false }; acc.set(e.session_id, a); }
     a.first = Math.min(a.first, at);
     a.last = Math.max(a.last, at);
     a.n += 1;
+    if (e.event === COUNTRY_NOTICE_EVENT) a.notices += 1;
     if (e.event === "page_view") { a.pageViews += 1; a.firstView = a.firstView === null ? at : Math.min(a.firstView, at); }
     if (e.event === "reserve_start") a.started = a.started === null ? at : Math.min(a.started, at);
     if (e.device === "desktop") a.desktop = true;
@@ -274,7 +278,7 @@ export function sessionQualities(events: readonly QualityEvent[], nowMs: number)
       quality = "bot";
       reasons.push("page_burst");
     }
-    if (quality !== "bot" && a.captured && !a.sourced && a.pageViews === 1 && a.n === 1 && a.last - a.first < UNENGAGED_DWELL_MS && nowMs - a.last > UNENGAGED_GRACE_MS) {
+    if (quality !== "bot" && a.captured && !a.sourced && a.pageViews === 1 && a.n - a.notices === 1 && nowMs - a.last > UNENGAGED_GRACE_MS) {
       quality = worstQuality(quality, "suspect");
       reasons.push("unengaged_direct");
     }
