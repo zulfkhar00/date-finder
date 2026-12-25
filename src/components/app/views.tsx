@@ -128,7 +128,7 @@ export function HomeView({ name, apps, chats, upcoming, needsYou, matchesThisWee
         </ul>
       </>)}
 
-      {!quiet && packNode ? <div style={{ marginTop: 26 }}>{packNode}</div> : null}
+      {!quiet && packNode ? <div id="starter-pack" style={{ marginTop: 26 }}>{packNode}</div> : null}
 
       {chats.length > 0 ? (
         <>

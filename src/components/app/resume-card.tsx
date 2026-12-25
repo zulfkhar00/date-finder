@@ -85,7 +85,7 @@ export function ResumeCard({ data, paidOffered = true }: { data: ResumeData; pai
       <button type="button" className="app-btn" style={{ marginTop: 14 }} onClick={() => void open()} disabled={busy} aria-busy={busy}>
         {busy ? <><span className="app-spinner" aria-hidden /> {RESUME_COPY.opening}</> : <><Lock size={18} aria-hidden /> {RESUME_COPY.button}</>}
       </button>
-      {checkoutDown ? <a href="#starter-pack" className="app-link" style={{ display: "block", textAlign: "center", marginTop: 8 }}>{CHECKOUT_UNAVAILABLE_LINK}</a> : null}
+      {checkoutDown && document.getElementById("starter-pack") ? <a href="#starter-pack" className="app-link" style={{ display: "block", textAlign: "center", marginTop: 8 }}>{CHECKOUT_UNAVAILABLE_LINK}</a> : null}
     </section>
   );
 }
