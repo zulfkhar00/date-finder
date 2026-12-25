@@ -5,15 +5,13 @@
 
 /** Stripe keeps a Checkout Session open for 24 hours. Stop reusing a little earlier. */
 export const REUSE_WINDOW_MS = 23 * 60 * 60 * 1000;
-/** Looked up past the 24 hours, so a session too old to reuse but still open is closed first. */
-export const LOOKUP_WINDOW_MS = 25 * 60 * 60 * 1000;
 
-export type PendingReservation = { id: string; stripe_checkout_session_id: string | null; created_at: string };
+export type PendingReservation = { id: string; stripe_checkout_session_id: string | null; created_at: string; status?: string };
 export type SessionLike = { id: string; status?: string | null; payment_status?: string | null; url?: string | null; client_secret?: string | null };
 
 export type ReuseDeps<S extends SessionLike, R> = {
-  /** Pending reservations for the email, newest first. */
-  findPending: (email: string, since: string) => Promise<PendingReservation[]>;
+  /** Paid and pending reservations for the email: paid first, then newest first. One read, so a webhook cannot slip between. */
+  findPending: (email: string) => Promise<PendingReservation[]>;
   retrieve: (sessionId: string) => Promise<S>;
   /** Closes an open session. Must throw if Stripe did not close it (for example, it was just paid). */
   expire: (sessionId: string) => Promise<unknown>;
@@ -32,17 +30,23 @@ export type ReuseResult<R> =
   /** An earlier session might still be payable: do not create another. */
   | { kind: "unknown" };
 
-/** `replaceSessionId`: the visitor's payment page for this session did not load, so close it instead of handing it back. */
+/**
+ * Every earlier reservation is checked before any is handed back or closed: an older one may be paid with its
+ * webhook still on the way. At most one open session survives.
+ * `replaceSessionId`: the visitor's payment page for this session did not load, so close it instead of handing it back.
+ */
 export async function reuseOpenCheckout<S extends SessionLike, R>(deps: ReuseDeps<S, R>, email: string, replaceSessionId?: string | null): Promise<ReuseResult<R>> {
   const now = deps.now ? deps.now() : Date.now();
   let candidates: PendingReservation[];
   try {
-    candidates = await deps.findPending(email, new Date(now - LOOKUP_WINDOW_MS).toISOString());
+    candidates = await deps.findPending(email);
   } catch {
     return { kind: "unknown" };
   }
-  let replaced = false;
-  for (const candidate of candidates.slice(0, 5)) {
+  if (candidates.some((candidate) => candidate.status === "paid")) return { kind: "paid" };
+
+  const open: { candidate: PendingReservation; session: S }[] = [];
+  for (const candidate of candidates) {
     if (!candidate.stripe_checkout_session_id) continue;
     let session: S;
     try {
@@ -52,28 +56,29 @@ export async function reuseOpenCheckout<S extends SessionLike, R>(deps: ReuseDep
       if ((error as { code?: unknown } | null)?.code === "resource_missing") continue;
       return { kind: "unknown" };
     }
-    if (session.status === "open") {
-      if (session.id !== replaceSessionId && now - Date.parse(candidate.created_at) < REUSE_WINDOW_MS) {
-        try {
-          return { kind: "reuse", reservationId: candidate.id, sessionId: session.id, response: deps.respond(session) };
-        } catch {
-          // cannot serve this client: close it below
-        }
-      }
-      try {
-        await deps.expire(session.id);
-      } catch {
-        return { kind: "unknown" };
-      }
-      replaced = true;
-      await deps.markExpired(candidate.id).catch(() => undefined);
-      continue;
-    }
-    if (session.status === "complete") {
-      if (session.payment_status === "paid" || session.payment_status === "no_payment_required") return { kind: "paid" };
-      continue;
-    }
-    if (session.status === "expired") await deps.markExpired(candidate.id).catch(() => undefined);
+    if (session.status === "open") open.push({ candidate, session });
+    else if (session.status === "complete" && (session.payment_status === "paid" || session.payment_status === "no_payment_required")) return { kind: "paid" };
+    else if (session.status === "expired") await deps.markExpired(candidate.id).catch(() => undefined);
   }
-  return { kind: "new", replaced };
+
+  let keep: Extract<ReuseResult<R>, { kind: "reuse" }> | null = null;
+  let replaced = false;
+  for (const { candidate, session } of open) {
+    if (!keep && session.id !== replaceSessionId && now - Date.parse(candidate.created_at) < REUSE_WINDOW_MS) {
+      try {
+        keep = { kind: "reuse", reservationId: candidate.id, sessionId: session.id, response: deps.respond(session) };
+        continue;
+      } catch {
+        // cannot serve this client: close it below
+      }
+    }
+    try {
+      await deps.expire(session.id);
+    } catch {
+      return { kind: "unknown" };
+    }
+    replaced = true;
+    await deps.markExpired(candidate.id).catch(() => undefined);
+  }
+  return keep ?? { kind: "new", replaced };
 }

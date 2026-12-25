@@ -8,6 +8,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { internalEmailReason } from "@/lib/internal-traffic";
 import { firstTouchColumns, parseFirstTouch, trafficFromRequest } from "@/lib/traffic";
 import { reuseOpenCheckout } from "@/lib/checkout-reuse";
+import { isBeaten, RIVAL_WINDOW_MS } from "@/lib/checkout-rival";
 import { CHECKOUT_UNAVAILABLE_CODE, CHECKOUT_UNAVAILABLE_COPY } from "@/lib/checkout-unavailable";
 import { CHECKOUT_LINE_ITEM, checkoutPresentation, checkoutResponse } from "@/lib/checkout-presentation";
 import { paidAccessFor } from "@/lib/paid-access";
@@ -63,8 +64,9 @@ export async function POST(request: Request) {
 
   // Back-button, double-tap or a return visit: hand back the same open session instead of a second reservation.
   const reuse = await reuseOpenCheckout({
-    findPending: async (email, since) => {
-      const { data, error } = await supabase.from("reservations").select("id, stripe_checkout_session_id, created_at").eq("email", email).eq("status", "pending").not("stripe_checkout_session_id", "is", null).gte("created_at", since).order("created_at", { ascending: false }).limit(5);
+    // A paid row means this one product is already bought (a refunded one does not block buying it again).
+    findPending: async (email) => {
+      const { data, error } = await supabase.from("reservations").select("id, stripe_checkout_session_id, created_at, status").eq("email", email).in("status", ["paid", "pending"]).not("stripe_checkout_session_id", "is", null).order("status", { ascending: true }).order("created_at", { ascending: false }).limit(50);
       if (error) throw error;
       return data ?? [];
     },
@@ -104,11 +106,11 @@ export async function POST(request: Request) {
     ...(onboarding ? [{ ...baseRow, ...attributionColumns(attribution) }] : []),
     ...(attribution ? [baseRow] : [])
   ];
-  let { data: reservation, error: insertError } = await supabase.from("reservations").insert(rows[0]).select("id").single();
+  let { data: reservation, error: insertError } = await supabase.from("reservations").insert(rows[0]).select("id, created_at").single();
   for (const row of rows.slice(1)) {
     if (!insertError || !isUndefinedColumnError(insertError)) break;
     console.error("Reservation insert failed on an optional column; retrying without it", insertError.code);
-    ({ data: reservation, error: insertError } = await supabase.from("reservations").insert(row).select("id").single());
+    ({ data: reservation, error: insertError } = await supabase.from("reservations").insert(row).select("id, created_at").single());
   }
 
   if (insertError || !reservation) {
@@ -116,6 +118,20 @@ export async function POST(request: Request) {
     notifyOpsError("POST /api/checkout 500", `reservation insert failed ${insertError?.code ?? ""}`.trim());
     return NextResponse.json({ error: "We couldn't save your reservation. Please try again." }, { status: 500 });
   }
+
+  // Another request for this email may be opening a session right now. Checked before creating ours, and again
+  // before handing it out, in case the other row was committed in between. Unreadable counts as beaten.
+  const mine = reservation;
+  const beaten = async () => {
+    const since = new Date(Date.parse(mine.created_at) - RIVAL_WINDOW_MS).toISOString();
+    const { data, error } = await supabase.from("reservations").select("id, created_at").eq("email", input.email).eq("status", "pending").gte("created_at", since);
+    return Boolean(error) || isBeaten(mine, data ?? []);
+  };
+  const giveWay = async () => {
+    await supabase.from("reservations").update({ status: "expired" }).eq("id", mine.id).eq("status", "pending");
+    return NextResponse.json({ error: CHECKOUT_UNAVAILABLE_COPY, code: CHECKOUT_UNAVAILABLE_CODE }, { status: 502, headers: { "Cache-Control": "no-store" } });
+  };
+  if (await beaten()) return giveWay();
 
   // Test addresses (example.test, *test*@) never ping the founders' group.
   // Replacing a session that would not load is not a new signup.
@@ -146,6 +162,10 @@ export async function POST(request: Request) {
     if (updateError || !updated) {
       await stripe.checkout.sessions.expire(session.id).catch(() => undefined);
       throw updateError ?? new Error("Reservation was not attached to checkout");
+    }
+    if (await beaten()) {
+      await stripe.checkout.sessions.expire(session.id).catch(() => undefined);
+      return giveWay();
     }
     await recordFunnelEvent(supabase, { event: "checkout_created", sessionId: funnelSessionId, variant: attribution?.variant, utmCampaign: attribution?.utm_campaign, ref: attribution?.ref, firstTouch,
       // Country (geo header) and device (UA) of the person opening checkout, so drop-offs can be split by them.

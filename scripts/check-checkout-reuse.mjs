@@ -65,6 +65,22 @@ log = [];
 r = await reuseOpenCheckout(deps([row("r1", "cs_test_a")], { cs_test_a: { id: "cs_test_a", status: "open" } }, log), "a@b.co");
 assert.deepEqual(log, ["closed:cs_test_a", "r1"]);
 
+// Every earlier reservation is checked before one is handed back.
+const two = [row("r1", "cs_test_new"), row("r0", "cs_test_old")];
+const openNew = { id: "cs_test_new", status: "open", client_secret: "n" };
+log = [];
+r = await reuseOpenCheckout(deps(two, { cs_test_new: openNew, cs_test_old: { id: "cs_test_old", status: "complete", payment_status: "paid" } }, log), "a@b.co");
+assert.equal(r.kind, "paid", "an older session paid, webhook not in yet");
+assert.deepEqual(log, []);
+r = await reuseOpenCheckout(deps(two, { cs_test_new: openNew }, log), "a@b.co");
+assert.equal(r.kind, "unknown", "an older one cannot be looked up");
+log = [];
+r = await reuseOpenCheckout(deps(two, { cs_test_new: openNew, cs_test_old: { id: "cs_test_old", status: "open", client_secret: "o" } }, log), "a@b.co");
+assert.equal(r.sessionId, "cs_test_new");
+assert.deepEqual(log, ["closed:cs_test_old", "r0"], "only one stays payable");
+r = await reuseOpenCheckout(deps([{ ...row("r9", "cs_test_paid"), status: "paid" }], {}), "a@b.co");
+assert.equal(r.kind, "paid", "the webhook already marked it paid");
+
 // The pay step must work when every optional onboarding question was skipped.
 const base = { ageConfirmed: true, email: "A@B.co", datingPreference: "all_genders", relationshipGoal: "meaningful", dateFrequency: "twice_monthly", termsAccepted: true };
 assert.equal(reservationSchema.parse({ ...base, city: "" }).city, "Not given");
