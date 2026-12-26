@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { trackEvent } from "@/lib/attribution-client";
 import { cleanToken, type CloseReason } from "@/lib/checkout-events";
 import type { EmbeddedPayment as Payment } from "@/lib/checkout-presentation";
+import { CHECKOUT_LOAD_FAILED_COPY, CHECKOUT_UNAVAILABLE_LINK, FREE_PACK_HREF } from "@/lib/checkout-unavailable";
 
 const stripeClients = new Map<string, Promise<Stripe | null>>();
 function stripeClient(key: string) {
@@ -19,10 +20,9 @@ function stripeClient(key: string) {
   return client;
 }
 
-export function EmbeddedPayment({ payment, onBack, completeHref, onComplete, neutral }: { payment: Payment; onBack: () => void; completeHref?: string; onComplete?: () => void; neutral?: boolean }) {
+export function EmbeddedPayment({ payment, onBack, onRetry, completeHref, onComplete, neutral }: { payment: Payment; onBack: () => void; /** Ask for a fresh session in place of this one. */ onRetry: (sessionId: string) => void; completeHref?: string; onComplete?: () => void; neutral?: boolean }) {
   const router = useRouter();
   const container = useRef<HTMLDivElement>(null);
-  const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<"loading" | "ready" | "paying" | "error">("loading");
   // Checkout diagnostics (funnel events only; nothing here changes what the visitor sees or can do).
   const checkoutId = payment.sessionId;
@@ -108,7 +108,7 @@ export function EmbeddedPayment({ payment, onBack, completeHref, onComplete, neu
     }
     void mount();
     return () => { cancelled = true; checkout?.destroy(); };
-  }, [payment, attempt, router, completeHref, onComplete, checkoutId]);
+  }, [payment, router, completeHref, onComplete, checkoutId]);
 
   return <section className="embedded-payment" aria-labelledby="payment-heading">
     {neutral ? <>
@@ -122,9 +122,11 @@ export function EmbeddedPayment({ payment, onBack, completeHref, onComplete, neu
     {state === "loading" && <p role="status" className="payment-loading"><span className="spinner" aria-hidden="true" /> Loading secure payment…</p>}
     <div ref={container} className="payment-frame" />
     {state === "error" && <div className="form-error" role="alert">
-      <p>Secure payment couldn’t load. Retry this checkout, or check its payment status before starting again.</p>
-      <button type="button" className="form-back" onClick={() => { setState("loading"); setAttempt((value) => value + 1); }}>Retry payment</button>
+      <p>{CHECKOUT_LOAD_FAILED_COPY}</p>
+      <button type="button" className="form-back" onClick={() => { closeSent.current = true; onRetry(payment.sessionId); }}>Retry payment</button>
     </div>}
+    {/* Also while loading: a form that never arrives must not be a dead end. */}
+    {(state === "loading" || state === "error") && <Link className="form-back" href={FREE_PACK_HREF}>{CHECKOUT_UNAVAILABLE_LINK}</Link>}
     <div className="form-actions">
       <button type="button" className="form-back" disabled={state === "loading" || state === "paying"} onClick={leave}>{neutral ? "Not now" : "Back to your answers"}</button>
       {neutral ? null : <Link className="form-back" href={`/confirmation?session_id=${encodeURIComponent(payment.sessionId)}`}>Check payment status</Link>}

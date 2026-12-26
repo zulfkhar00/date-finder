@@ -3,7 +3,7 @@
 
 export const RESUME_COPY = {
   title: "One step left: activate NoSwipe so our team starts setting up your apps",
-  body: "Your profile is ready. After you activate, a person on our team starts setting up your dating apps within 72 hours. We show you the status of each app here, and you can pause any of them.",
+  body: "Your profile is saved. After you activate, a person on our team starts setting up your dating apps within 72 hours. We show you the status of each app here, and you can pause any of them.",
   button: "Activate NoSwipe",
   opening: "Opening checkout…",
   confirming: "Confirming your payment…",

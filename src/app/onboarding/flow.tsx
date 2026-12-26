@@ -18,6 +18,7 @@ import { AccountStep } from "./account-step";
 import { CountryNotice } from "@/components/country-notice";
 import { CountryBlocked } from "@/components/app/country-blocked";
 import { COUNTRY_BLOCKED_CODE } from "@/lib/paid-countries";
+import { CHECKOUT_FRESH_LINK, CHECKOUT_UNAVAILABLE_COPY, CHECKOUT_UNAVAILABLE_LINK, FREE_PACK_HREF, isCheckoutUnavailable } from "@/lib/checkout-unavailable";
 import { readCheckoutResponse, type EmbeddedPayment as Payment } from "@/lib/checkout-presentation";
 
 /** The browser's IANA zone, sent silently with the basics (the server validates it). Undefined when the browser will not say. */
@@ -67,6 +68,10 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
   const [payment, setPayment] = useState<Payment | null>(null);
   // Paid service is only offered in some countries (PAID_COUNTRIES). The server decides; a 403 from /api/checkout also lands here.
   const [countryBlocked, setCountryBlocked] = useState(!paidOffered);
+  // The payment page could not be opened: the free starter pack becomes the main button.
+  const [checkoutDown, setCheckoutDown] = useState(false);
+  // Session of a payment screen the person came back from. It may be one that never loaded.
+  const [leftSession, setLeftSession] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const tracked = useRef(false);
 
@@ -232,22 +237,23 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
     router.refresh();
   }
 
-  async function openCheckout() {
+  async function openCheckout(replaceSessionId?: string) {
     if (opening.current) return;
     opening.current = true;
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setCheckoutDown(false);
     const pref = d.interestedIn.length === 1 && d.interestedIn[0] !== "nonbinary" ? d.interestedIn[0] : "all_genders";
     try {
       const res = await fetch("/api/checkout", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          checkoutMode: "embedded", ageConfirmed: true, termsAccepted: true, email, city: d.city.trim(),
+          checkoutMode: "embedded", replaceSessionId, ageConfirmed: true, termsAccepted: true, email, city: d.city.trim(),
           datingPreference: pref, relationshipGoal: d.lookingFor || "meaningful", dateFrequency: "twice_monthly",
           onboarding: { name: d.firstName.trim(), age: ageForCheckout(d.birthday), apps: d.apps, ageMin: Number(d.ageMin) || 18, ageMax: Number(d.ageMax) || 99, interests: d.interests.filter(Boolean).join(", ").slice(0, 300) },
           attribution: captureAttribution(), funnelSessionId: getFunnelSessionId()
         })
       });
-      const result = await res.json();
+      const result = await res.json().catch(() => ({}));
+      if (isCheckoutUnavailable(res.status, result.code)) { setCheckoutDown(true); setError(CHECKOUT_UNAVAILABLE_COPY); return; }
       if (res.status === 403 && result.code === COUNTRY_BLOCKED_CODE) { setCountryBlocked(true); return; }
       if (!res.ok) throw new Error(result.error || "Checkout could not open.");
       const checkout = readCheckoutResponse(result);
@@ -273,7 +279,7 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
     def.key === "apps" ? d.apps.length === 0 : false;
 
   if (payment) return (
-    <div className="ob"><div className="ob-body"><div className="panel reserve-form"><EmbeddedPayment payment={payment} onBack={() => setPayment(null)} /></div></div></div>
+    <div className="ob"><div className="ob-body"><div className="panel reserve-form"><EmbeddedPayment payment={payment} onBack={() => { setLeftSession(payment.sessionId); setPayment(null); }} onRetry={(id) => { setLeftSession(id); setPayment(null); void openCheckout(id); }} /></div></div></div>
   );
 
   const accountStep = guest && step === GUEST_ACCOUNT_STEP;
@@ -323,6 +329,17 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
           {error ? <p className="app-error" role="alert">{error}</p> : null}
           {def.key === "pay" && countryBlocked ? (
             <button type="button" className="app-btn" onClick={() => router.replace("/home")}>Take me to my home</button>
+          ) : def.key === "pay" && checkoutDown ? (
+            <>
+              <button type="button" className="app-btn" onClick={() => router.replace(FREE_PACK_HREF)} disabled={busy}>{CHECKOUT_UNAVAILABLE_LINK}</button>
+              <button type="submit" className="app-link" disabled={busy} aria-busy={busy}>{busy ? "Opening checkout…" : "Try checkout again"}</button>
+            </>
+          ) : def.key === "pay" && leftSession ? (
+            <>
+              <button type="submit" className="app-btn" disabled={busy} aria-busy={busy}>{busy ? "Opening checkout…" : "Continue to checkout"}</button>
+              <button type="button" className="app-link" onClick={() => void openCheckout(leftSession)} disabled={busy}>{CHECKOUT_FRESH_LINK}</button>
+              <button type="button" className="app-link" onClick={() => router.replace(FREE_PACK_HREF)} disabled={busy}>{CHECKOUT_UNAVAILABLE_LINK}</button>
+            </>
           ) : def.key === "pay" ? (
             <>
               <button type="submit" className="app-btn" disabled={busy} aria-busy={busy}>{busy ? <><span className="app-spinner" aria-hidden /> Opening checkout…</> : <><Lock size={18} aria-hidden /> Continue to checkout</>}</button>

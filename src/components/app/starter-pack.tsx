@@ -112,11 +112,18 @@ export function StarterPack({ pack, apps, photoUrls, hasCity, regenLeft, photoFl
 }) {
   const content = pack?.status === "ready" ? pack.content : null;
   const failed = pack?.status === "failed";
+  const queued = !content && !failed && pack?.queued === true;
   return (
-    <section aria-label="The profile we set up for you" className="sp" data-state={content ? "ready" : failed ? "failed" : "preparing"}>
+    <section aria-label="The profile we set up for you" className="sp" data-state={content ? "ready" : failed ? "failed" : queued ? "queued" : "preparing"}>
       <SetupStatus apps={apps} />
       <h2 className="app-h2">Your profile</h2>
-      {!content && !failed ? (
+      {queued ? (
+        <div className="app-card sp-wait" role="status">
+          <CalendarClock size={20} aria-hidden />
+          <div><strong>Your profile isn&rsquo;t written yet</strong><p className="app-muted">We&rsquo;ve reached today&rsquo;s limit. Open this page after midnight UTC and we&rsquo;ll write it.</p></div>
+        </div>
+      ) : null}
+      {!content && !failed && !queued ? (
         <>
           <div className="app-card sp-wait" role="status">
             <span className="app-spinner" aria-hidden />

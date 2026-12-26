@@ -8,6 +8,7 @@ import { captureAttribution, getFunnelSessionId, trackEvent } from "@/lib/attrib
 import { readCheckoutResponse, type EmbeddedPayment as Payment } from "@/lib/checkout-presentation";
 import { CountryBlocked } from "@/components/app/country-blocked";
 import { COUNTRY_BLOCKED_CODE } from "@/lib/paid-countries";
+import { CHECKOUT_FRESH_LINK, CHECKOUT_UNAVAILABLE_COPY, CHECKOUT_UNAVAILABLE_LINK, isCheckoutUnavailable } from "@/lib/checkout-unavailable";
 import { RESUME_COPY, buildResumePayload, pollUntilPaid, type ResumeData } from "@/lib/app/resume";
 
 type Phase = "idle" | "opening" | "paying" | "confirming" | "done";
@@ -19,6 +20,8 @@ export function ResumeCard({ data, paidOffered = true }: { data: ResumeData; pai
   const [payment, setPayment] = useState<Payment | null>(null);
   const [error, setError] = useState("");
   const [countryBlocked, setCountryBlocked] = useState(!paidOffered);
+  const [checkoutDown, setCheckoutDown] = useState(false);
+  const [leftSession, setLeftSession] = useState<string | null>(null);
   const opening = useRef(false);
   const sessionId = useRef<string | null>(null);
 
@@ -36,18 +39,19 @@ export function ResumeCard({ data, paidOffered = true }: { data: ResumeData; pai
     router.refresh();
   }, [router]);
 
-  async function open() {
+  async function open(replaceSessionId?: string) {
     if (opening.current) return; // double tap: one request
     opening.current = true;
-    setPhase("opening"); setError("");
+    setPhase("opening"); setError(""); setCheckoutDown(false);
     trackEvent("resume_card_click");
     try {
       const res = await fetch("/api/checkout", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildResumePayload(data, { attribution: captureAttribution(), funnelSessionId: getFunnelSessionId() }))
+        body: JSON.stringify({ ...buildResumePayload(data, { attribution: captureAttribution(), funnelSessionId: getFunnelSessionId() }), replaceSessionId })
       });
       const result = await res.json().catch(() => ({}));
       if (res.status === 403 && result.code === COUNTRY_BLOCKED_CODE) { setCountryBlocked(true); setPhase("idle"); return; }
+      if (isCheckoutUnavailable(res.status, result.code)) { setCheckoutDown(true); setError(CHECKOUT_UNAVAILABLE_COPY); setPhase("idle"); return; }
       if (res.status === 409) { setPhase("confirming"); void confirm(null); return; } // already paid
       if (!res.ok) throw new Error(result.error || RESUME_COPY.retry);
       const checkout = readCheckoutResponse(result);
@@ -65,7 +69,7 @@ export function ResumeCard({ data, paidOffered = true }: { data: ResumeData; pai
 
   if (countryBlocked) return <CountryBlocked className="app-card resume-card" />;
   if (phase === "paying" && payment) {
-    return <section className="app-card resume-card" aria-label="Activate NoSwipe"><EmbeddedPayment neutral payment={payment} onComplete={onComplete} onBack={() => { setPayment(null); setPhase("idle"); }} /></section>;
+    return <section className="app-card resume-card" aria-label="Activate NoSwipe"><EmbeddedPayment neutral payment={payment} onComplete={onComplete} onBack={() => { setLeftSession(payment.sessionId); setPayment(null); setPhase("idle"); }} onRetry={(id) => { setLeftSession(id); setPayment(null); setPhase("idle"); void open(id); }} /></section>;
   }
   if (phase === "confirming") {
     return <section className="app-card resume-card" role="status" aria-live="polite"><p style={{ fontWeight: 800 }}><span className="app-spinner" aria-hidden /> {RESUME_COPY.confirming}</p></section>;
@@ -82,6 +86,8 @@ export function ResumeCard({ data, paidOffered = true }: { data: ResumeData; pai
       <button type="button" className="app-btn" style={{ marginTop: 14 }} onClick={() => void open()} disabled={busy} aria-busy={busy}>
         {busy ? <><span className="app-spinner" aria-hidden /> {RESUME_COPY.opening}</> : <><Lock size={18} aria-hidden /> {RESUME_COPY.button}</>}
       </button>
+      {leftSession && !checkoutDown ? <button type="button" className="app-link" style={{ display: "block", width: "100%", marginTop: 8 }} onClick={() => void open(leftSession)} disabled={busy}>{CHECKOUT_FRESH_LINK}</button> : null}
+      {(checkoutDown || leftSession) && document.getElementById("starter-pack") ? <a href="#starter-pack" className="app-link" style={{ display: "block", textAlign: "center", marginTop: 8 }}>{CHECKOUT_UNAVAILABLE_LINK}</a> : null}
     </section>
   );
 }

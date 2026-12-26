@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PACK_VERSION, packContentSchema, type PackContent, type PackStatus } from "@/lib/starter-pack/types";
+import { isQueuedForCap } from "@/lib/starter-pack/limits";
 import type { ActivityRow } from "./activity";
 import { parseMatchProfile, unreadCount } from "./match-profile";
 import { chatMode, effectiveStatus, isHaltedStatus, splitDates, type App, type AppAccountRow, type ChatMode, type DateRow, type Sender } from "./domain";
@@ -163,15 +164,15 @@ export async function getSetupGaps(sb: SupabaseClient, userId: string): Promise<
   return gaps;
 }
 
-export type StarterPackView = { status: PackStatus; content: PackContent | null; last_error: string | null; generated_at: string | null };
+export type StarterPackView = { status: PackStatus; content: PackContent | null; last_error: string | null; generated_at: string | null; queued?: boolean };
 
 /** The signed-in user's starter pack (RLS: own row only). Content that no longer matches the schema counts as not ready. */
 export async function getStarterPack(sb: SupabaseClient, userId: string): Promise<StarterPackView | null> {
-  const { data } = await sb.from("starter_packs").select("status, content, last_error, generated_at").eq("user_id", userId).eq("version", PACK_VERSION).maybeSingle();
+  const { data } = await sb.from("starter_packs").select("status, content, last_error, generated_at, next_attempt_at").eq("user_id", userId).eq("version", PACK_VERSION).maybeSingle();
   if (!data) return null;
   const parsed = data.content ? packContentSchema.safeParse(data.content) : null;
   const content = parsed?.success ? parsed.data : null;
-  return { status: content ? "ready" : data.status === "ready" ? "pending" : (data.status as PackStatus), content, last_error: data.last_error, generated_at: data.generated_at };
+  return { status: content ? "ready" : data.status === "ready" ? "pending" : (data.status as PackStatus), content, last_error: data.last_error, generated_at: data.generated_at, queued: !content && isQueuedForCap(data, new Date()) };
 }
 
 /** The server clock for a page render. A function of its own so pages read it without calling an impure global inside a component. */
