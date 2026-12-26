@@ -174,6 +174,8 @@ assert.match(text, /Confirmed signups \(first email confirmation\): 1 \(30d 4\) 
 const partial = buildDigestText({ now: new Date(NOW), day: funnel, month: null, signups: null, refs: null });
 assert.match(partial, /Confirmed signups \(first email confirmation\): n\/a$/m);
 assert.match(partial, /Page views \(visitors\): 2 \(30d n\/a\)/m, "day funnel still shows when 30d failed");
+assert.match(text, /^Left out as automated or unclear: \d+ bot, \d+ suspect \(30d \d+ bot, \d+ suspect\)$/m);
+assert.match(partial, /^Left out as automated or unclear: \d+ bot, \d+ suspect \(30d n\/a\)$/m);
 assert.match(buildDigestText({ now: new Date(NOW), day: null, month: null, signups: { day: 0, month: 0, captureSince: null, excludedInternal30d: 0 }, refs: null }), /not tracked yet/);
 assert.match(buildDigestText({ now: new Date(NOW), day: null, month: null, signups: { day: 2, month: 5, captureSince: iso(NOW - 90 * DAY), excludedInternal30d: 0 }, refs: null }), /Confirmed signups \(first email confirmation\): 2 \(30d 5\)$/m, "no partial note once tracking is older than 30d");
 

@@ -23,6 +23,8 @@ export function signupsLine(signups: SignupStats | null, now: Date): string {
   return `${label}: ${signups.day} (30d ${signups.month})${note}`;
 }
 
+const leftOut = (f: RealFunnel | null) => (f ? `${f.qualityFiltered.bot} bot, ${f.qualityFiltered.suspect} suspect` : "n/a");
+
 const TOP_COUNTRIES = 5;
 
 /** "XX 9, YY 5, other 3": the largest countries first, the rest summed. Empty when nothing was blocked. */
@@ -66,6 +68,8 @@ export function buildDigestText(input: { now: Date; day: RealFunnel | null; mont
     ...(checkouts && checkouts.month.beforeTracking > 0 ? [`· Opened before browser tracking (Nov 20): ${checkouts.day.beforeTracking} (30d ${checkouts.month.beforeTracking})`] : []),
     line("Paid $1", (f) => f.paid),
     `Paid by ref: ${refs ?? "n/a"}`,
+    // Not in any line above. Kept in funnel_events; /admin adds the unclear ones back with its "suspect" toggle.
+    `Left out as automated or unclear: ${leftOut(day)} (30d ${leftOut(month)})`,
     ex ? `Excluded (30d): ${ex.founder} founder, ${ex.test_email} test email, ${ex.stripe_test} Stripe test checkouts, ${ex.internalSessions} internal sessions` : "Excluded: n/a"
   ].join("\n");
 }
