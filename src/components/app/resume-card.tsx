@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Lock } from "lucide-react";
 import { EmbeddedPayment } from "@/components/embedded-payment";
@@ -14,6 +14,10 @@ import { RESUME_COPY, buildResumePayload, pollUntilPaid, type ResumeData } from 
 
 type Phase = "idle" | "opening" | "paying" | "confirming" | "done";
 
+const never = () => () => {};
+/** Whether the free starter pack is on this page. False on the server, where there is no document. */
+const usePackOnPage = () => useSyncExternalStore(never, () => Boolean(document.getElementById("starter-pack")), () => false);
+
 /** "Finish setting up": the way back to paying for someone who finished onboarding and has not paid. */
 export function ResumeCard({ data, paidOffered = true, paymentsPaused = false }: { data: ResumeData; paidOffered?: boolean; paymentsPaused?: boolean }) {
   const router = useRouter();
@@ -24,6 +28,7 @@ export function ResumeCard({ data, paidOffered = true, paymentsPaused = false }:
   const [checkoutDown, setCheckoutDown] = useState(false);
   const [paused, setPaused] = useState(paymentsPaused);
   const [leftSession, setLeftSession] = useState<string | null>(null);
+  const packOnPage = usePackOnPage();
   const opening = useRef(false);
   const sessionId = useRef<string | null>(null);
 
@@ -88,7 +93,7 @@ export function ResumeCard({ data, paidOffered = true, paymentsPaused = false }:
         <h2 id="resume-title" className="resume-title">{CHECKOUT_PAUSED_TITLE}</h2>
         <p className="app-sub" role="status">{CHECKOUT_PAUSED_COPY}</p>
         <button type="button" className="app-link" style={{ display: "block", width: "100%", marginTop: 10 }} onClick={() => void open()} disabled={busy} aria-busy={busy}>{busy ? "Checking…" : CHECKOUT_PAUSED_RECHECK}</button>
-        {document.getElementById("starter-pack") ? <a href="#starter-pack" className="app-link" style={{ display: "block", textAlign: "center", marginTop: 8 }}>{CHECKOUT_UNAVAILABLE_LINK}</a> : null}
+        {packOnPage ? <a href="#starter-pack" className="app-link" style={{ display: "block", textAlign: "center", marginTop: 8 }}>{CHECKOUT_UNAVAILABLE_LINK}</a> : null}
       </section>
     );
   }
@@ -101,7 +106,7 @@ export function ResumeCard({ data, paidOffered = true, paymentsPaused = false }:
         {busy ? <><span className="app-spinner" aria-hidden /> {RESUME_COPY.opening}</> : <><Lock size={18} aria-hidden /> {checkoutDown ? "Try checkout again" : RESUME_COPY.button}</>}
       </button>
       {leftSession && !checkoutDown ? <button type="button" className="app-link" style={{ display: "block", width: "100%", marginTop: 8 }} onClick={() => void open(leftSession)} disabled={busy}>{CHECKOUT_FRESH_LINK}</button> : null}
-      {(checkoutDown || leftSession) && document.getElementById("starter-pack") ? <a href="#starter-pack" className="app-link" style={{ display: "block", textAlign: "center", marginTop: 8 }}>{CHECKOUT_UNAVAILABLE_LINK}</a> : null}
+      {(checkoutDown || leftSession) && packOnPage ? <a href="#starter-pack" className="app-link" style={{ display: "block", textAlign: "center", marginTop: 8 }}>{CHECKOUT_UNAVAILABLE_LINK}</a> : null}
     </section>
   );
 }

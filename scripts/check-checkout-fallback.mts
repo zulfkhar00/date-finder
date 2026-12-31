@@ -199,6 +199,11 @@ const screen = renderToStaticMarkup(createElement(AppRouterContext.Provider, { v
 })));
 assert.match(screen, /href="\/home#starter-pack"[^>]*>See my free starter pack</);
 
+// Home for someone who hit the pause earlier today is first drawn on the server, where there is no document.
+const { ResumeCard } = await import("../src/components/app/resume-card");
+const home = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: {} as never }, createElement(ResumeCard, { data: {} as never, paymentsPaused: true })));
+assert.match(home, /Payments are paused.*nothing was charged.*Check again/);
+
 // The browser side: our code, and proxy errors without a body, get the free path; answers about the person do not.
 assert.ok(isCheckoutUnavailable(502, CHECKOUT_UNAVAILABLE_CODE));
 assert.ok(isCheckoutUnavailable(503, CHECKOUT_UNAVAILABLE_CODE));
