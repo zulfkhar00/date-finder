@@ -1,4 +1,5 @@
 import "server-only";
+import { recentlyPaused } from "@/lib/checkout-paused-store";
 import { HOUR_MS } from "@/lib/fulfilment/core";
 import type { CopyContext } from "@/lib/app/status-copy";
 import { isStripeTestSession } from "@/lib/internal-traffic";
@@ -25,5 +26,6 @@ export async function getClientFulfilment(user: { id: string; email?: string | n
   const hold = await getHoldNotice(user.id).then((h) => h?.hold ?? null).catch(() => null);
   const starts = [onboardingDoneAt, paid ? paidAt : null].filter((v): v is string => !!v).map((v) => Date.parse(v)).filter(Number.isFinite);
   const since = starts.length ? Math.max(...starts) : null;
-  return { paid, hold, hoursWaiting: since === null ? null : Math.max(0, Math.floor((now.getTime() - since) / HOUR_MS)) };
+  const paymentsPaused = !paid && email ? await recentlyPaused(getSupabaseAdmin(), email) : false;
+  return { paid, hold, paymentsPaused, hoursWaiting: since === null ? null : Math.max(0, Math.floor((now.getTime() - since) / HOUR_MS)) };
 }

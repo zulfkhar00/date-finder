@@ -23,6 +23,8 @@ export type CopyContext = {
   hold?: "paused" | "closed" | null;
   /** Hours since the wait started (the later of finishing onboarding and paying). Only used to be honest about a late start. */
   hoursWaiting?: number | null;
+  /** The last checkout attempt found Stripe not taking charges: do not ask the person to activate. */
+  paymentsPaused?: boolean;
 };
 
 export function appCopy(account: Pick<AppAccountRow, "app" | "status" | "user_paused" | "client_action_reason">, ctx: CopyContext): AppCopy {
@@ -40,6 +42,7 @@ export function appCopy(account: Pick<AppAccountRow, "app" | "status" | "user_pa
   if (status === "closed") return { label: "Closed", tone: "grey", actor: "nobody", text: `Closed. Nothing runs on your ${name}. Email support@noswipe.app if you want it opened again.` };
   // setting_up: nothing runs yet (the retired awaiting_login reads as setting_up)
   if (!ctx.paid && ctx.paidOffered === false) return { label: "Not available yet", tone: "grey", actor: "nobody", text: `Running your ${name} for you is a paid service and it isn't offered in your country yet, so nothing runs on it. Your starter pack and reply helper still work.` };
+  if (!ctx.paid && ctx.paymentsPaused) return { label: "Not started", tone: "grey", actor: "nobody", text: `Payments are paused for the moment, so ${name} has not started. We’ll email you when payments open.` };
   if (!ctx.paid) return { label: "Not started", tone: "coral", actor: "you", text: `Waiting for you to activate NoSwipe. We start within ${START_WITHIN_HOURS} hours after.` };
   if ((ctx.hoursWaiting ?? 0) > START_WITHIN_HOURS) return { label: "Setting up", tone: "coral", actor: "us", text: `We're creating your ${name} profile. This is taking longer than the ${START_WITHIN_HOURS} hours we said. Email support@noswipe.app if you want an update.` };
   return { label: "Setting up", tone: "coral", actor: "us", text: `We're creating your ${name} profile. A person on our team will start within ${START_WITHIN_HOURS} hours.` };

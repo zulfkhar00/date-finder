@@ -263,6 +263,8 @@ async function stripeApi(req, res, url) {
   const p = url.pathname.replace("/stripe", "");
   const raw = req.method === "POST" ? await read(req) : "";
   if (p === "/v1/checkout/sessions" && req.method === "POST") {
+    // MOCK_CHARGES_PAUSED=1: what Stripe answers while an account may not take live charges.
+    if (process.env.MOCK_CHARGES_PAUSED) return send(res, 400, { error: { type: "invalid_request_error", message: "Your account cannot currently make live charges." } });
     const f = form(raw);
     const id = `cs_test_${rand(40)}`;
     const embedded = f.ui_mode === "embedded_page" || f.ui_mode === "embedded";

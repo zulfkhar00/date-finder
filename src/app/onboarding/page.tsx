@@ -7,6 +7,7 @@ import { createAppClient, getAppUser } from "@/lib/app/session";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { CONSENT_STEP, PAY_STEP } from "@/lib/app/domain";
 import { paidAccessFor } from "@/lib/paid-access";
+import { recentlyPaused } from "@/lib/checkout-paused-store";
 import { OnboardingFlow } from "./flow";
 
 export const metadata: Metadata = { title: "Set up your profile", robots: { index: false, follow: false } };
@@ -32,6 +33,7 @@ export default async function OnboardingPage() {
     paid = (data?.length ?? 0) > 0;
   }
   if (done && paid) redirect("/home");
+  const paymentsPaused = done && !paid && user.email ? await recentlyPaused(admin, user.email) : false;
   return (
     <OnboardingFlow
       key="member"
@@ -42,6 +44,7 @@ export default async function OnboardingPage() {
       startStep={done ? PAY_STEP : Math.min(profile?.onboarding_step ?? 0, CONSENT_STEP)}
       paid={paid}
       paidOffered={paidOffered}
+      paymentsPaused={paymentsPaused}
     />
   );
 }
