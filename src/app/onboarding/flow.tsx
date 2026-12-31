@@ -18,6 +18,7 @@ import { AccountStep } from "./account-step";
 import { CountryNotice } from "@/components/country-notice";
 import { CountryBlocked } from "@/components/app/country-blocked";
 import { COUNTRY_BLOCKED_CODE } from "@/lib/paid-countries";
+import { CHECKOUT_PAUSED_CONTINUE, CHECKOUT_PAUSED_COPY, CHECKOUT_PAUSED_RECHECK, CHECKOUT_PAUSED_TITLE } from "@/lib/checkout-paused";
 import { CHECKOUT_FRESH_LINK, CHECKOUT_UNAVAILABLE_COPY, CHECKOUT_UNAVAILABLE_LINK, FREE_PACK_HREF, isCheckoutUnavailable } from "@/lib/checkout-unavailable";
 import { readCheckoutResponse, type EmbeddedPayment as Payment } from "@/lib/checkout-presentation";
 
@@ -51,7 +52,7 @@ const GUEST_ACCOUNT_STEP = 1;
 const BIRTHDAY_DETAIL = { flow: AGE_FIRST, fields: "birthday" } as const;
 const NAME_WHO_DETAIL = { flow: AGE_FIRST, fields: "name_who" } as const;
 
-export function OnboardingFlow({ guest, email, draft: initial, photos: initialPhotos, startStep, paid, paidOffered = true }: { guest: boolean; email: string; draft: Draft; photos: Photo[]; startStep: number; paid: boolean; paidOffered?: boolean }) {
+export function OnboardingFlow({ guest, email, draft: initial, photos: initialPhotos, startStep, paid, paidOffered = true, paymentsPaused = false }: { guest: boolean; email: string; draft: Draft; photos: Photo[]; startStep: number; paid: boolean; paidOffered?: boolean; paymentsPaused?: boolean }) {
   const router = useRouter();
   const [step, setStep] = useState(startStep);
   const [d, setD] = useState(initial);
@@ -70,6 +71,8 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
   const [countryBlocked, setCountryBlocked] = useState(!paidOffered);
   // The payment page could not be opened: the free starter pack becomes the main button.
   const [checkoutDown, setCheckoutDown] = useState(false);
+  // Stripe is not taking charges: say so, keep the person moving, and still let them check again.
+  const [paused, setPaused] = useState(paymentsPaused);
   // Session of a payment screen the person came back from. It may be one that never loaded.
   const [leftSession, setLeftSession] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -253,6 +256,8 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
         })
       });
       const result = await res.json().catch(() => ({}));
+      if (result.paused === true) { setPaused(true); setLeftSession(null); return; }
+      setPaused(false);
       if (isCheckoutUnavailable(res.status, result.code)) { setCheckoutDown(true); setError(CHECKOUT_UNAVAILABLE_COPY); return; }
       if (res.status === 403 && result.code === COUNTRY_BLOCKED_CODE) { setCountryBlocked(true); return; }
       if (!res.ok) throw new Error(result.error || "Checkout could not open.");
@@ -299,7 +304,7 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
         </div>
       ) : (
       <form className="ob-body" onSubmit={(e) => { e.preventDefault(); if (def.key === "pay") void openCheckout(); else if (canContinue) void next(); }}>
-        <h1 ref={heading} tabIndex={-1} style={{ outline: "none" }}>{def.title}</h1>
+        <h1 ref={heading} tabIndex={-1} style={{ outline: "none" }}>{def.key === "pay" && paused && !countryBlocked ? CHECKOUT_PAUSED_TITLE : def.title}</h1>
         {def.sub ? <p className="app-sub">{def.sub}</p> : null}
         {step === 0 && !paidOffered ? <CountryNotice className="app-card ob-country" show /> : null}
         <div style={{ marginTop: 22 }}>
@@ -312,6 +317,8 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
             </>
            ) : def.key === "pay" && countryBlocked ? (
             <CountryBlocked />
+           ) : def.key === "pay" && paused ? (
+            <div className="app-card" role="status"><p style={{ fontWeight: 700 }}>{CHECKOUT_PAUSED_COPY}</p></div>
            ) : def.key === "pay" ? (
             <>
               <div className="app-card"><Lock size={22} aria-hidden /><p style={{ marginTop: 8, fontWeight: 700 }}>Your profile is saved.</p><p className="app-sub">Next is a one-time early-access payment, handled by Stripe. You see the exact price and what it covers before you pay anything.</p></div>
@@ -329,6 +336,11 @@ export function OnboardingFlow({ guest, email, draft: initial, photos: initialPh
           {error ? <p className="app-error" role="alert">{error}</p> : null}
           {def.key === "pay" && countryBlocked ? (
             <button type="button" className="app-btn" onClick={() => router.replace("/home")}>Take me to my home</button>
+          ) : def.key === "pay" && paused ? (
+            <>
+              <button type="button" className="app-btn" onClick={() => router.replace("/home")} disabled={busy}>{CHECKOUT_PAUSED_CONTINUE}</button>
+              <button type="submit" className="app-link" disabled={busy} aria-busy={busy}>{busy ? "Checking…" : CHECKOUT_PAUSED_RECHECK}</button>
+            </>
           ) : def.key === "pay" && checkoutDown ? (
             <>
               <button type="button" className="app-btn" onClick={() => router.replace(FREE_PACK_HREF)} disabled={busy}>{CHECKOUT_UNAVAILABLE_LINK}</button>

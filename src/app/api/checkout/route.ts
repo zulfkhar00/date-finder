@@ -9,6 +9,8 @@ import { internalEmailReason } from "@/lib/internal-traffic";
 import { firstTouchColumns, parseFirstTouch, trafficFromRequest } from "@/lib/traffic";
 import { reuseOpenCheckout } from "@/lib/checkout-reuse";
 import { isBeaten, RIVAL_WINDOW_MS } from "@/lib/checkout-rival";
+import { isChargesPausedError } from "@/lib/checkout-paused";
+import { savePausedInterest } from "@/lib/checkout-paused-store";
 import { CHECKOUT_UNAVAILABLE_CODE, CHECKOUT_UNAVAILABLE_COPY } from "@/lib/checkout-unavailable";
 import { CHECKOUT_LINE_ITEM, checkoutPresentation, checkoutResponse } from "@/lib/checkout-presentation";
 import { paidAccessFor } from "@/lib/paid-access";
@@ -174,8 +176,13 @@ export async function POST(request: Request) {
     return NextResponse.json(response, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Checkout creation failed", error instanceof Error ? error.message : "unknown error");
-    notifyOpsError("POST /api/checkout 502", `checkout creation failed: ${errorMessage(error)}`);
     await supabase.from("reservations").update({ status: "expired" }).eq("id", reservation.id).eq("status", "pending");
+    // Charges paused by Stripe: not an error for the visitor. The row above stays as their place on the list.
+    if (isChargesPausedError(error)) {
+      await savePausedInterest(supabase, reservation);
+      return NextResponse.json({ paused: true }, { headers: { "Cache-Control": "no-store" } });
+    }
+    notifyOpsError("POST /api/checkout 502", `checkout creation failed: ${errorMessage(error)}`);
     return NextResponse.json({ error: CHECKOUT_UNAVAILABLE_COPY, code: CHECKOUT_UNAVAILABLE_CODE }, { status: 502, headers: { "Cache-Control": "no-store" } });
   }
 }

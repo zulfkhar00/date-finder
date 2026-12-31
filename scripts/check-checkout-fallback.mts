@@ -65,6 +65,7 @@ const serverOnly = require.resolve("server-only");
 require.cache[serverOnly] = { id: serverOnly, filename: serverOnly, loaded: true, exports: {} } as never;
 const Stripe = require("stripe");
 const calls: string[] = [];
+let createError: Error = new Error("connection reset by peer");
 let createFails = true, retrieveFails = false, expireFails = false;
 let duringCreate = () => {};
 let made = 0;
@@ -72,7 +73,7 @@ const atStripe: Record<string, { status: string; payment_status?: string }> = {}
 const sessions = Object.getPrototypeOf(new Stripe("sk_test_mock").checkout.sessions);
 sessions.create = async () => {
   calls.push("create");
-  if (createFails) throw new Error("Your account cannot currently make live charges.");
+  if (createFails) throw createError;
   duringCreate();
   const id = `cs_test_new${++made}`;
   return { id, url: `https://checkout.stripe.test/${id}`, client_secret: null };
@@ -111,6 +112,25 @@ assert.match(failed.result.error, /free starter pack/);
 assert.doesNotMatch(failed.result.error, /\$|you (were|have been) charged/i);
 const last = writes.at(-1)!;
 assert.deepEqual([last.method, last.table, last.body.status], ["PATCH", "reservations", "expired"], "the pending row is closed");
+
+// Charges paused by Stripe: a plain answer, the reservation stays on the list, nobody is marked as paid.
+createError = Object.assign(new Error("Your account cannot currently make live charges."), { type: "StripeInvalidRequestError" });
+table = [];
+writes.length = 0;
+const paused = await checkout();
+assert.equal(paused.response.status, 200);
+assert.deepEqual(paused.result, { paused: true }, "no session, no Stripe text");
+assert.equal(paused.response.headers.get("cache-control"), "no-store");
+assert.deepEqual(table.map((r) => [r.email, r.status, r.last_payment_error]), [["someone@example.test", "expired", "charges_paused"]]);
+assert.ok(!writes.some((w) => w.body.status === "paid" || w.table === "finalize_reservation" || "queue_position" in w.body));
+// Trying again asks Stripe again, and works by itself once charges are allowed.
+assert.deepEqual((await checkout()).calls, ["create"]);
+createFails = false;
+const back = await checkout();
+assert.equal(back.response.status, 200);
+assert.equal(back.result.paused, undefined);
+assert.ok(back.result.url);
+made = 0;
 
 // An earlier session that cannot be looked up: nothing new is opened.
 createFails = false;
